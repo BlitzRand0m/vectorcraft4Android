@@ -32,17 +32,31 @@ pub(crate) fn read_prefs() -> Option<vectorcraft_ui_egui::UiState> {
     if let Some(p) = prefs_path()
         && let Ok(bytes) = std::fs::read(&p)
     {
-        let read = vectorcraft_ui_egui::UiState::read_preferences(&bytes);
-        if read.as_ref().is_none_or(|read| !read.intact) {
-            keep_prefs_copy(&p, &bytes, "ui.unreadable");
-        }
-        if read.as_ref().is_some_and(|read| read.converted) {
-            keep_prefs_copy(&p, &bytes, "ui.before-layout-migration");
-        }
-        return read.map(|read| read.ui);
+        return decode_saved_file(&p, &bytes);
     }
     let bytes = legacy_prefs_path().and_then(|p| std::fs::read(p).ok())?;
     decode_saved_prefs(&bytes)
+}
+
+/// The preferences saved in the file at `p`: what [`read_prefs`] reads, from a folder of the test's
+/// own. `None` when there is nothing to read there.
+#[cfg(test)]
+pub(crate) fn read_prefs_at(p: &std::path::Path) -> Option<vectorcraft_ui_egui::UiState> {
+    decode_saved_file(p, &std::fs::read(p).ok()?)
+}
+
+/// `bytes`, saved in the file `p`: the preferences, with what this version cannot read of their
+/// docking data dropped, older layouts converted (`vectorcraft_ui_egui::layout_migration`), and a
+/// copy kept beside the file as [`keep_prefs_copy`] describes.
+fn decode_saved_file(p: &std::path::Path, bytes: &[u8]) -> Option<vectorcraft_ui_egui::UiState> {
+    let read = vectorcraft_ui_egui::UiState::read_preferences(bytes);
+    if read.as_ref().is_none_or(|read| !read.intact) {
+        keep_prefs_copy(p, bytes, "ui.unreadable");
+    }
+    if read.as_ref().is_some_and(|read| read.converted) {
+        keep_prefs_copy(p, bytes, "ui.before-layout-migration");
+    }
+    read.map(|read| read.ui)
 }
 
 /// Saved preferences, with what this version cannot read of their docking data dropped and
@@ -97,13 +111,18 @@ pub(crate) fn save_prefs(app: &VectorcraftApp) {
         return;
     }
     let Some(p) = prefs_path() else { return };
+    save_prefs_into(&p, app);
+}
+
+/// [`save_prefs`] into the file at `p`: the tests save into a folder of their own.
+pub(crate) fn save_prefs_into(p: &std::path::Path, app: &VectorcraftApp) {
     let Ok(mine) = prefs_value(app) else { return };
     let base = saved_base();
     if base.as_ref().is_some_and(|b| same_lasting(b, &mine)) {
         return;
     }
     // The file as another window may have saved it since (none, or unreadable: this one's own).
-    let on_disk = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let on_disk = std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
     let merged = match (base.as_ref(), on_disk) {
         (Some(base), Some(on_disk)) => merge_changes(base, &mine, on_disk),
         _ => mine.clone(),
@@ -112,7 +131,7 @@ pub(crate) fn save_prefs(app: &VectorcraftApp) {
     let Ok(bytes) = serde_json::to_vec_pretty(&merged) else { return };
     // Preferences are best effort: a failed write keeps the previous file, and the changes are
     // tried again on the next save.
-    if fileio::write_atomic(&p, &bytes).is_ok() {
+    if fileio::write_atomic(p, &bytes).is_ok() {
         set_saved_base(Some(mine));
     }
 }
@@ -142,7 +161,7 @@ fn saved_base() -> Option<serde_json::Value> {
     SAVED_BASE.lock().ok().and_then(|b| b.clone())
 }
 
-fn set_saved_base(value: Option<serde_json::Value>) {
+pub(crate) fn set_saved_base(value: Option<serde_json::Value>) {
     if let Ok(mut b) = SAVED_BASE.lock() {
         *b = value;
     }
@@ -150,7 +169,12 @@ fn set_saved_base(value: Option<serde_json::Value>) {
 
 /// Fields of the UI state that a start resets ([`vectorcraft_ui_egui::UiState::sanitized`]): a
 /// change to them alone isn't saved, and they are never merged over another window's.
-const PASSING: &[&str] = &["status", "dialog", "flyout", "palette_open", "palette_query", "about", "open_panel"];
+const PASSING: &[&str] = &["status", "dialog", "flyout", "palette_open", "palette_query", "about"];
+
+/// Fields a start keeps (`sanitized`), unlike [`PASSING`]: a change to one of them is saved, but
+/// another window's value still stands, as that window may have opened its panel since this one
+/// started (where on disk has nothing, this window's value is written).
+const KEEP_OTHER_WINDOWS: &[&str] = &["open_panel"];
 
 /// Do `a` and `b` hold the same preferences, leaving out what a start resets ([`PASSING`])?
 fn same_lasting(a: &serde_json::Value, b: &serde_json::Value) -> bool {
@@ -178,7 +202,7 @@ fn merge_changes(base: &serde_json::Value, mine: &serde_json::Value, on_disk: se
     let chosen_from = if use_mine { mine.get("action_sets").cloned() } else { out.get("action_sets").cloned() };
     let keys: std::collections::BTreeSet<&String> = base.keys().chain(mine.keys()).collect();
     for key in keys {
-        if PASSING.contains(&key.as_str()) {
+        if PASSING.contains(&key.as_str()) || KEEP_OTHER_WINDOWS.contains(&key.as_str()) {
             if let Some(v) = mine.get(key) {
                 out.entry(key.clone()).or_insert_with(|| v.clone());
             }
@@ -310,7 +334,7 @@ pub(crate) fn prefs_bytes(app: &VectorcraftApp) -> serde_json::Result<Vec<u8>> {
 }
 
 /// [`prefs_bytes`] as JSON.
-fn prefs_value(app: &VectorcraftApp) -> serde_json::Result<serde_json::Value> {
+pub(crate) fn prefs_value(app: &VectorcraftApp) -> serde_json::Result<serde_json::Value> {
     let mut ui = app.ui.clone();
     ui.engine_prefs = app.session.prefs.to_json();
     serde_json::to_value(&ui)

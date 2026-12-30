@@ -127,6 +127,62 @@ fn the_image_trace_preview_setting_is_kept_across_a_restart() {
     }
 }
 
+/// The layout and the drawer the user leaves are the ones the next start reads back: with a
+/// settings folder given (as `android_main` passes one, and the platform convention finds one on
+/// the desktop), saving and reading the preferences keeps the toolbar, the tools, the dock, the
+/// docking layout, the open panel flyout and the recent files.
+#[test]
+fn the_layout_the_drawer_and_the_recent_files_survive_a_restart() {
+    use serde_json::json;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("vectorcraft-prefs-round-trip-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ui.json");
+
+    let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+    // What this window started from, as `load_prefs` records it before the window shows: only what
+    // changes after it is this window's to save.
+    set_saved_base(prefs_value(&app).ok());
+    // A real panel layout, as dragging a panel out of the dock leaves it.
+    app.run("window.panel.float", json!({ "panel": "layers" })).unwrap();
+    assert!(app.ui.docking.is_some(), "the command leaves a docking layout");
+    app.ui.toolbar = false;
+    app.ui.control_bar = true;
+    app.ui.tools_drawer = true;
+    app.ui.drawer_toolbar = Some("Mine".into());
+    app.ui.open_panel = Some("layers".into());
+    app.ui.dock_width = Some(320.0);
+    app.ui.toolbar_pos = Some([120.0, 64.0]);
+    app.ui.custom_toolbars = vec![vectorcraft_ui_egui::state::CustomToolbar {
+        name: "Mine".into(),
+        slots: vec![vec!["pen".into(), "addAnchor".into()]],
+        shown: true,
+        pos: [40.0, 80.0],
+        slot_tool: Default::default(),
+        double: false,
+        floating: vec![],
+    }];
+    app.ui.recent_files = vec!["/art/one.svg".into(), "/art/two.svg".into()];
+
+    save_prefs_into(&path, &app);
+    let saved = read_prefs_at(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let loaded = saved.unwrap().sanitized();
+    assert!(!loaded.toolbar && loaded.control_bar, "the bars as they were left");
+    assert!(loaded.tools_drawer, "the All Tools drawer stays open");
+    assert_eq!(loaded.drawer_toolbar.as_deref(), Some("Mine"));
+    assert_eq!(loaded.open_panel.as_deref(), Some("layers"), "the open panel flyout is kept");
+    assert_eq!(loaded.dock_width, Some(320.0));
+    assert_eq!(loaded.toolbar_pos, Some([120.0, 64.0]));
+    assert_eq!(loaded.docking, app.ui.docking, "the panel layout is kept");
+    assert_eq!(loaded.custom_toolbars.len(), 1);
+    assert_eq!(loaded.custom_toolbars[0].name, "Mine");
+    assert_eq!(loaded.custom_toolbars[0].slots, app.ui.custom_toolbars[0].slots);
+    assert_eq!(loaded.custom_toolbars[0].pos, [40.0, 80.0]);
+    assert_eq!(loaded.recent_files, vec!["/art/one.svg".to_string(), "/art/two.svg".to_string()]);
+}
+
 #[test]
 fn the_system_title_bar_preference_keeps_the_window_decorations() {
     use craft_window::{Frame, Layout};

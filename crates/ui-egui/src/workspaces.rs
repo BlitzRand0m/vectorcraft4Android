@@ -146,8 +146,13 @@ pub fn builtins() -> Vec<Workspace> {
 /// workspace; off, or when no touch screen is reported, the workspace before that switch is
 /// restored if Touch was entered automatically. Each switch keeps the layout it leaves and brings
 /// back the one it returns to as it was left, as Window › Workspace does.
+///
+/// Android reports a touch screen from the first frame on, so the automatic switch would replace
+/// the saved layout (toolbar, tools, dock, docking, open panel, custom toolbars) with the built-in
+/// Touch workspace at every start: there the saved layout stays, and the Touch workspace remains
+/// one the user picks in Window › Workspace.
 pub fn sync_touch_workspace(app: &mut VectorcraftApp, touch_screen: bool) {
-    let auto = app.session.prefs.touch_workspace && touch_screen;
+    let auto = app.session.prefs.touch_workspace && touch_screen && !cfg!(target_os = "android");
     if auto {
         if app.ui.workspace != TOUCH {
             if app.ui.touch_workspace_restore.is_none() {

@@ -15,6 +15,14 @@ pub fn prefs_path_for(name: &str, lower: &str) -> Option<PathBuf> {
     profile::prefs_path(legacy)
 }
 
+/// Keep the settings (and the folders next to them) in `dir`: the folder the platform hands the
+/// app where the environment names none — Android's own data folder, as android-activity sets
+/// neither `XDG_CONFIG_HOME` nor `HOME` there. Before anything reads or writes the preferences;
+/// only the first call counts.
+pub fn set_settings_root(dir: PathBuf) {
+    profile::set_settings_root(dir);
+}
+
 /// Have the font scans read VectorCraft's own Fonts folder, next to the settings, which
 /// `text.addFontFiles` copies font files into. The folder is set whether or not
 /// `VECTORCRAFT_NO_PREFS` is set, as the Swatches and Graphic Styles folders are.

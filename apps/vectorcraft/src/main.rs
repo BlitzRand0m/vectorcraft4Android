@@ -80,7 +80,7 @@ use app::native_input_hook;
 use app::open_files;
 use host_services::services;
 #[cfg(all(test, feature = "wgpu"))]
-use prefs::{KEEP_UI_PREFS, decode_saved_prefs, keep_prefs_copy, prefs_bytes};
+use prefs::{KEEP_UI_PREFS, decode_saved_prefs, keep_prefs_copy, prefs_bytes, prefs_value, read_prefs_at, save_prefs_into, set_saved_base};
 use prefs::{load_prefs, log_dir, prefs_enabled, prefs_path, read_prefs};
 #[cfg(all(test, feature = "wgpu", any(target_os = "macos", target_os = "windows")))]
 use titlebar::CUSTOM_TITLEBAR;
@@ -574,6 +574,13 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
         vectorcraft_ui_egui::i18n::set_system_locales(&["es-419", "es"]);
     }
     vectorcraft_ui_egui::i18n::detect_system_lang_in_background();
+
+    // 3. Where the settings go: the app's own data folder. android-activity sets neither
+    // `XDG_CONFIG_HOME` nor `HOME`, so the platform convention finds nothing and nothing would be
+    // saved; this is before the first read or write of the preferences (`prefs_dir`, `profile`).
+    if let Some(dir) = app.internal_data_path() {
+        prefs_dir::set_settings_root(dir);
+    }
 
     let mut options = native_options(false);
     options.android_app = Some(app);

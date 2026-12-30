@@ -25,15 +25,43 @@ pub const PORTABLE_MARKERS: [&str; 2] = ["portable.txt", "VectorCraft.portable"]
 pub const PORTABLE_DATA_DIR: &str = "VectorCraftData";
 
 pub fn prefs_path(legacy: bool) -> Option<PathBuf> {
-    prefs_path_with(std::env::consts::OS, legacy, |key| std::env::var_os(key), portable_dir)
+    prefs_path_with(std::env::consts::OS, legacy, |key| std::env::var_os(key), settings_root(), portable_dir)
 }
 
-/// `portable` is the portable settings folder, if any: only asked for when no override is set and
-/// preferences are in use.
-fn prefs_path_with(os: &str, legacy: bool, env: impl Fn(&str) -> Option<OsString>, portable: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(root) = env("VECTORCRAFT_CONFIG_DIR") {
+/// The settings folder the platform handed the app where the environment names none: on Android
+/// the app's own data folder (`AndroidApp::internal_data_path()`), which `android_main` passes
+/// before the preferences are first read, as android-activity sets neither `XDG_CONFIG_HOME` nor
+/// `HOME`.
+static SETTINGS_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Keep the settings in `dir` (see [`SETTINGS_ROOT`]). Only the first call counts, and it comes
+/// before anything reads or writes the preferences.
+pub fn set_settings_root(dir: PathBuf) {
+    let _ = SETTINGS_ROOT.set(dir);
+}
+
+/// The folder [`set_settings_root`] set, if any.
+fn settings_root() -> Option<&'static Path> {
+    SETTINGS_ROOT.get().map(PathBuf::as_path)
+}
+
+/// `root` is the settings folder the platform gave the app ([`SETTINGS_ROOT`]); `portable` is the
+/// portable settings folder, if any: only asked for when no override is set and preferences are in
+/// use.
+fn prefs_path_with(
+    os: &str,
+    legacy: bool,
+    env: impl Fn(&str) -> Option<OsString>,
+    root: Option<&Path>,
+    portable: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = env("VECTORCRAFT_CONFIG_DIR") {
         // Never fall back to DrawCraft's real profile when the isolated file does not exist.
-        return (!legacy && !root.is_empty()).then(|| PathBuf::from(root).join("ui.json"));
+        return (!legacy && !dir.is_empty()).then(|| PathBuf::from(dir).join("ui.json"));
+    }
+    if let Some(root) = root {
+        // The platform's own folder for the app: there was never a DrawCraft profile in it.
+        return (!legacy).then(|| root.join("ui.json"));
     }
     // A run without preferences reads and writes nothing, so it must not create the portable folder.
     if env("VECTORCRAFT_NO_PREFS").is_none()
@@ -194,32 +222,61 @@ mod tests {
         None
     }
 
+    /// No platform settings folder given (`VECTORCRAFT_CONFIG_DIR` or the platform convention
+    /// decides).
+    fn no_root() -> Option<&'static Path> {
+        None
+    }
+
     #[test]
     fn isolated_profile_has_no_legacy_fallback_on_any_platform() {
         for os in ["macos", "windows", "linux"] {
             let env = |key: &str| {
                 if key == "VECTORCRAFT_CONFIG_DIR" { Some("/isolated".into()) } else { environment(key) }
             };
-            assert_eq!(prefs_path_with(os, false, env, installed), Some("/isolated/ui.json".into()));
-            assert_eq!(prefs_path_with(os, true, env, installed), None);
+            assert_eq!(prefs_path_with(os, false, env, no_root(), installed), Some("/isolated/ui.json".into()));
+            assert_eq!(prefs_path_with(os, true, env, no_root(), installed), None);
         }
+    }
+
+    /// Android: android-activity sets neither `XDG_CONFIG_HOME` nor `HOME`, so the folder the app
+    /// was given (`AndroidApp::internal_data_path()`) is the one the settings go in.
+    #[test]
+    fn the_platforms_own_folder_takes_the_settings_where_the_environment_names_none() {
+        let android = |key: &str| if key == "HOME" || key == "XDG_CONFIG_HOME" { None } else { environment(key) };
+        assert_eq!(platform_dir("android", false, &android), None, "nothing to go by without the app's folder");
+        assert_eq!(prefs_path_with("android", false, android, None, installed), None);
+        let root = Path::new("/data/user/0/ai.storyteller.vectorcraft/files");
+        assert_eq!(prefs_path_with("android", false, android, Some(root), installed), Some(root.join("ui.json")));
+        // The folder is the app's own: there is no DrawCraft profile in it to migrate from.
+        assert_eq!(prefs_path_with("android", true, android, Some(root), installed), None);
+        // `VECTORCRAFT_CONFIG_DIR` wins over it, as it wins over the other platforms' folders.
+        let env = |key: &str| if key == "VECTORCRAFT_CONFIG_DIR" { Some("/isolated".into()) } else { android(key) };
+        assert_eq!(prefs_path_with("android", false, env, Some(root), installed), Some("/isolated/ui.json".into()));
+        assert_eq!(prefs_path_with("android", true, env, Some(root), installed), None);
     }
 
     #[test]
     fn empty_override_does_not_fall_back_to_user_files() {
         let env = |key: &str| if key == "VECTORCRAFT_CONFIG_DIR" { Some(OsString::new()) } else { environment(key) };
-        assert_eq!(prefs_path_with("macos", false, env, installed), None);
-        assert_eq!(prefs_path_with("macos", true, env, installed), None);
+        assert_eq!(prefs_path_with("macos", false, env, no_root(), installed), None);
+        assert_eq!(prefs_path_with("macos", true, env, no_root(), installed), None);
     }
 
     #[test]
     fn unset_override_keeps_platform_paths_and_legacy_migration() {
-        assert_eq!(prefs_path_with("macos", false, environment, installed), Some("/user/Library/Application Support/VectorCraft/ui.json".into()));
-        assert_eq!(prefs_path_with("macos", true, environment, installed), Some("/user/Library/Application Support/DrawCraft/ui.json".into()));
-        assert_eq!(prefs_path_with("windows", false, environment, installed), Some("/roaming/VectorCraft/ui.json".into()));
-        assert_eq!(prefs_path_with("linux", false, environment, installed), Some("/xdg-config/vectorcraft/ui.json".into()));
         assert_eq!(
-            prefs_path_with("linux", true, |key| if key == "HOME" { environment(key) } else { None }, installed),
+            prefs_path_with("macos", false, environment, no_root(), installed),
+            Some("/user/Library/Application Support/VectorCraft/ui.json".into())
+        );
+        assert_eq!(
+            prefs_path_with("macos", true, environment, no_root(), installed),
+            Some("/user/Library/Application Support/DrawCraft/ui.json".into())
+        );
+        assert_eq!(prefs_path_with("windows", false, environment, no_root(), installed), Some("/roaming/VectorCraft/ui.json".into()));
+        assert_eq!(prefs_path_with("linux", false, environment, no_root(), installed), Some("/xdg-config/vectorcraft/ui.json".into()));
+        assert_eq!(
+            prefs_path_with("linux", true, |key| if key == "HOME" { environment(key) } else { None }, no_root(), installed),
             Some("/user/.config/drawcraft/ui.json".into())
         );
     }
@@ -228,9 +285,13 @@ mod tests {
     fn portable_mode_keeps_the_settings_beside_the_executable_and_skips_the_drawcraft_profile() {
         let portable = || Some(PathBuf::from("/usb/VectorCraft/VectorCraftData"));
         for os in ["macos", "windows", "linux"] {
-            assert_eq!(prefs_path_with(os, false, environment, portable), Some("/usb/VectorCraft/VectorCraftData/ui.json".into()), "{os}");
+            assert_eq!(
+                prefs_path_with(os, false, environment, no_root(), portable),
+                Some("/usb/VectorCraft/VectorCraftData/ui.json".into()),
+                "{os}"
+            );
             // A portable copy is self-contained: the one-time read of DrawCraft's old settings is skipped.
-            assert_eq!(prefs_path_with(os, true, environment, portable), None, "{os}");
+            assert_eq!(prefs_path_with(os, true, environment, no_root(), portable), None, "{os}");
         }
     }
 
@@ -238,16 +299,16 @@ mod tests {
     fn the_config_dir_override_wins_over_portable_mode_without_probing_it() {
         let env = |key: &str| if key == "VECTORCRAFT_CONFIG_DIR" { Some("/isolated".into()) } else { environment(key) };
         let portable = || -> Option<PathBuf> { panic!("the portable folder is not looked for under VECTORCRAFT_CONFIG_DIR") };
-        assert_eq!(prefs_path_with("windows", false, env, portable), Some("/isolated/ui.json".into()));
-        assert_eq!(prefs_path_with("windows", true, env, portable), None);
+        assert_eq!(prefs_path_with("windows", false, env, no_root(), portable), Some("/isolated/ui.json".into()));
+        assert_eq!(prefs_path_with("windows", true, env, no_root(), portable), None);
     }
 
     #[test]
     fn a_run_without_preferences_never_looks_for_the_portable_folder() {
         let env = |key: &str| if key == "VECTORCRAFT_NO_PREFS" { Some("1".into()) } else { environment(key) };
         let portable = || -> Option<PathBuf> { panic!("the portable folder is not looked for under VECTORCRAFT_NO_PREFS") };
-        assert_eq!(prefs_path_with("windows", false, env, portable), Some("/roaming/VectorCraft/ui.json".into()));
-        assert_eq!(prefs_path_with("windows", true, env, portable), Some("/roaming/DrawCraft/ui.json".into()));
+        assert_eq!(prefs_path_with("windows", false, env, no_root(), portable), Some("/roaming/VectorCraft/ui.json".into()));
+        assert_eq!(prefs_path_with("windows", true, env, no_root(), portable), Some("/roaming/DrawCraft/ui.json".into()));
     }
 
     #[test]
