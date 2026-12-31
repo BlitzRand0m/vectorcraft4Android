@@ -211,7 +211,7 @@ fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
                     b.create |= presets(app, ui, &mut d);
                 });
             });
-            egui::Frame::NONE.fill(t.panel_darker).inner_margin(egui::Margin::same(18)).show(ui, |ui| {
+            egui::Frame::NONE.fill(t.window_panel).inner_margin(egui::Margin::same(18)).show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(DETAILS);
                     ui.set_min_height(HEIGHT);
@@ -296,7 +296,7 @@ pub fn preset_card(ui: &mut egui::Ui, s: &DocSettings, selected: bool) -> egui::
     let label = preset_name(&s.name);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(146.0, 150.0), egui::Sense::click());
     let p = ui.painter();
-    p.rect_filled(r, egui::CornerRadius::same(6), if resp.hovered() || selected { t.hover } else { t.panel_darker });
+    p.rect_filled(r, egui::CornerRadius::same(6), if resp.hovered() || selected { t.card_hover } else { t.card });
     if selected {
         p.rect_stroke(r, egui::CornerRadius::same(6), egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
     }
