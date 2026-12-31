@@ -100,6 +100,8 @@ impl eframe::App for App {
         }
     }
     fn on_exit(&mut self) {
+        // The stylus drawer's binds and open state live beside `ui.json`: keep what changed.
+        super::android_stylus::save_state_on_exit();
         file_access::unconfined(|| save_prefs(&self.app));
         end_before_teardown(self.frames);
     }

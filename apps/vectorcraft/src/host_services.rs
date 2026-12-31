@@ -125,7 +125,7 @@ fn pick_now(request: PickRequest, _parent: &Parent) -> Vec<String> {
     let Ok(mut env) = vm.attach_current_thread() else {
         return Vec::new();
     };
-    let context = unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
+    let _context = unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
 
     let is_save = matches!(request, PickRequest::Save(_));
     let action = if is_save {
@@ -626,7 +626,7 @@ pub(crate) fn services(parent: Parent, ui: egui::Context) -> Services {
         // the user's fonts folder is read through the document provider (`font_folder`), and the
         // permission it grants is kept across restarts.
         #[cfg(target_os = "android")]
-        read_font_folder: Some(std::sync::Arc::new(font_folder::read) as vectorcraft_ui_egui::FontFolderFn),
+        read_font_folder: Some(std::sync::Arc::new(crate::font_folder::read) as vectorcraft_ui_egui::FontFolderFn),
         // Sample Color from Screen: the system's color sampler.
         #[cfg(target_os = "macos")]
         screen_color: Some(mac_screen_color::sampler(sampled_ui)),

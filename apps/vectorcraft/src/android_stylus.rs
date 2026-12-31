@@ -20,8 +20,12 @@ use std::f32::consts::PI;
 use std::sync::OnceLock;
 
 use egui::{Event, PointerButton};
+use serde_json::{Value, json};
+use vectorcraft_ui_egui::i18n::t;
 use vectorcraft_ui_egui::stylus::{PenPose, PenSample, StylusFeed};
 use vectorcraft_ui_egui::touch::{self, Source};
+
+use super::{fileio, prefs};
 
 /// Android `MotionEvent` action constants.
 pub const ACTION_DOWN: u32 = 0;
@@ -97,14 +101,129 @@ pub fn start() -> StylusFeed {
     FEED.get_or_init(StylusFeed::on_ui_thread).clone()
 }
 
-/// Custom button configuration added via keyboard modal.
-#[derive(Clone, Debug)]
+/// The most custom binds the drawer keeps.
+pub const MAX_BINDS: usize = 64;
+/// The longest name a bind has.
+const MAX_BIND_LABEL: usize = 80;
+/// The most keys one bind sends.
+const MAX_BIND_KEYS: usize = 8;
+/// The file the drawer keeps its open state and binds in, next to `ui.json` in the settings folder.
+const STORE_FILE: &str = "stylus_drawer.json";
+
+/// The keys the chord builder offers, with the names a bind saves and shows them under.
+const CHORD_KEYS: &[(egui::Key, &str)] = &[
+    (egui::Key::A, "A"),
+    (egui::Key::B, "B"),
+    (egui::Key::C, "C"),
+    (egui::Key::D, "D"),
+    (egui::Key::E, "E"),
+    (egui::Key::F, "F"),
+    (egui::Key::G, "G"),
+    (egui::Key::H, "H"),
+    (egui::Key::I, "I"),
+    (egui::Key::J, "J"),
+    (egui::Key::K, "K"),
+    (egui::Key::L, "L"),
+    (egui::Key::M, "M"),
+    (egui::Key::N, "N"),
+    (egui::Key::O, "O"),
+    (egui::Key::P, "P"),
+    (egui::Key::Q, "Q"),
+    (egui::Key::R, "R"),
+    (egui::Key::S, "S"),
+    (egui::Key::T, "T"),
+    (egui::Key::U, "U"),
+    (egui::Key::V, "V"),
+    (egui::Key::W, "W"),
+    (egui::Key::X, "X"),
+    (egui::Key::Y, "Y"),
+    (egui::Key::Z, "Z"),
+    (egui::Key::Num0, "0"),
+    (egui::Key::Num1, "1"),
+    (egui::Key::Num2, "2"),
+    (egui::Key::Num3, "3"),
+    (egui::Key::Num4, "4"),
+    (egui::Key::Num5, "5"),
+    (egui::Key::Num6, "6"),
+    (egui::Key::Num7, "7"),
+    (egui::Key::Num8, "8"),
+    (egui::Key::Num9, "9"),
+    (egui::Key::Space, "Space"),
+    (egui::Key::Enter, "Enter"),
+    (egui::Key::Escape, "Esc"),
+    (egui::Key::Backspace, "Backspace"),
+    (egui::Key::Delete, "Delete"),
+];
+
+/// The name `key` is saved and shown under (`None` for a key a bind can't hold).
+fn key_name(key: egui::Key) -> Option<&'static str> {
+    CHORD_KEYS.iter().find(|(k, _)| *k == key).map(|(_, name)| *name)
+}
+
+/// The key a bind's saved name stands for.
+fn key_from_name(name: &str) -> Option<egui::Key> {
+    CHORD_KEYS.iter().find(|(_, n)| *n == name).map(|(k, _)| *k)
+}
+
+/// The label of a chord the user didn't name: its modifiers and keys, e.g. `Ctrl+Shift+Z`.
+fn chord_label(keys: &[egui::Key], shift: bool, ctrl: bool, alt: bool) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if ctrl {
+        parts.push("Ctrl".to_string());
+    }
+    if shift {
+        parts.push("Shift".to_string());
+    }
+    if alt {
+        parts.push("Alt".to_string());
+    }
+    for k in keys {
+        let name = key_name(*k).map_or_else(|| format!("{k:?}"), |name| name.to_string());
+        parts.push(name);
+    }
+    parts.join("+")
+}
+
+/// Custom button configuration added via keyboard modal: a chord sent to the app and the name its
+/// button in the drawer shows.
+#[derive(Clone, Debug, PartialEq)]
 pub struct CustomButton {
     pub label: String,
     pub keys: Vec<egui::Key>,
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
+}
+
+impl CustomButton {
+    /// The bind as the settings file saves it.
+    fn to_json(&self) -> Value {
+        json!({
+            "label": self.label,
+            "keys": self.keys.iter().filter_map(|k| key_name(*k)).collect::<Vec<_>>(),
+            "shift": self.shift,
+            "ctrl": self.ctrl,
+            "alt": self.alt,
+        })
+    }
+
+    /// The bind a settings file row holds; `None` when it names no key and no modifier it knows.
+    /// A row without a name is shown under its chord's label.
+    fn from_json(v: &Value) -> Option<Self> {
+        let keys: Vec<egui::Key> = v
+            .get("keys")
+            .and_then(Value::as_array)
+            .map(|rows| rows.iter().filter_map(Value::as_str).filter_map(key_from_name).take(MAX_BIND_KEYS).collect())
+            .unwrap_or_default();
+        let flag = |name: &str| v.get(name).and_then(Value::as_bool).unwrap_or(false);
+        let (shift, ctrl, alt) = (flag("shift"), flag("ctrl"), flag("alt"));
+        if keys.is_empty() && !shift && !ctrl && !alt {
+            return None;
+        }
+        let given = v.get("label").and_then(Value::as_str).unwrap_or("").trim().chars().take(MAX_BIND_LABEL).collect::<String>();
+        let label = if given.is_empty() { chord_label(&keys, shift, ctrl, alt) } else { given };
+        Some(Self { label, keys, shift, ctrl, alt })
+    }
 }
 
 /// State tracking for active stylus contacts, barrel buttons, sticky modifiers, drawer, and custom keyboard modal.
@@ -130,6 +249,14 @@ struct StylusState {
     show_keyboard_modal: bool,
     /// Custom buttons added to the bottom of the drawer.
     custom_buttons: Vec<CustomButton>,
+    /// The custom bind picked in the drawer (`None`: none picked).
+    selected_bind: Option<usize>,
+    /// The custom bind the chord builder edits (`None`: it makes a new one).
+    editing_bind: Option<usize>,
+    /// The name typed for the bind in the chord builder (empty: the chord's label).
+    modal_name: String,
+    /// Whether the saved drawer state was read from the settings folder (read once).
+    loaded: bool,
     /// Pending input events to inject into raw input.
     pending_events: Vec<Event>,
     /// Selected keys in the keyboard chord modal.
@@ -142,8 +269,192 @@ struct StylusState {
     modal_selected_alt: bool,
 }
 
+impl StylusState {
+    /// Pick custom bind `index` in the drawer (`None` for an index past the last).
+    fn select_bind(&mut self, index: usize) {
+        self.selected_bind = (index < self.custom_buttons.len()).then_some(index);
+    }
+
+    /// Put `button` in place of custom bind `index`, or add it at the end when `index` names none
+    /// (a bind deleted meanwhile) and the drawer has room; returns the bind's index.
+    fn save_bind(&mut self, index: Option<usize>, button: CustomButton) -> Option<usize> {
+        if let Some(i) = index
+            && let Some(slot) = self.custom_buttons.get_mut(i)
+        {
+            *slot = button;
+            return Some(i);
+        }
+        if self.custom_buttons.len() >= MAX_BINDS {
+            return None;
+        }
+        self.custom_buttons.push(button);
+        Some(self.custom_buttons.len().saturating_sub(1))
+    }
+
+    /// Delete custom bind `index`; returns whether there was one. The picked bind is cleared, and a
+    /// chord builder editing a bind closes, as its bind may be the one gone.
+    fn delete_bind(&mut self, index: usize) -> bool {
+        if index >= self.custom_buttons.len() {
+            return false;
+        }
+        self.custom_buttons.remove(index);
+        self.selected_bind = None;
+        if self.editing_bind.is_some() {
+            self.close_modal();
+        }
+        true
+    }
+
+    /// Open the chord builder for a new bind: no key, no modifier, no name.
+    fn open_new_bind_modal(&mut self) {
+        self.close_modal();
+        self.show_keyboard_modal = true;
+    }
+
+    /// Open the chord builder on custom bind `index`, its keys, modifiers and name picked.
+    fn open_edit_bind_modal(&mut self, index: usize) {
+        let Some(bind) = self.custom_buttons.get(index).cloned() else { return };
+        self.close_modal();
+        self.editing_bind = Some(index);
+        self.selected_bind = Some(index);
+        self.modal_selected_keys = bind.keys;
+        self.modal_selected_shift = bind.shift;
+        self.modal_selected_ctrl = bind.ctrl;
+        self.modal_selected_alt = bind.alt;
+        self.modal_name = bind.label;
+        self.show_keyboard_modal = true;
+    }
+
+    /// Close the chord builder and forget what was picked in it.
+    fn close_modal(&mut self) {
+        self.show_keyboard_modal = false;
+        self.editing_bind = None;
+        self.modal_name.clear();
+        self.modal_selected_keys.clear();
+        self.modal_selected_shift = false;
+        self.modal_selected_ctrl = false;
+        self.modal_selected_alt = false;
+    }
+
+    /// Apply the chord builder: put the chord into the bind it edits, or add a new bind at the end
+    /// of the drawer's list; a chord with no key and no modifier makes nothing. The chord builder
+    /// closes either way. Returns whether the binds changed.
+    fn confirm_modal(&mut self) -> bool {
+        let has_chord =
+            !self.modal_selected_keys.is_empty() || self.modal_selected_shift || self.modal_selected_ctrl || self.modal_selected_alt;
+        let mut changed = false;
+        if has_chord {
+            let name = self.modal_name.trim().chars().take(MAX_BIND_LABEL).collect::<String>();
+            let label = if name.is_empty() {
+                chord_label(&self.modal_selected_keys, self.modal_selected_shift, self.modal_selected_ctrl, self.modal_selected_alt)
+            } else {
+                name
+            };
+            let button = CustomButton {
+                label,
+                keys: self.modal_selected_keys.clone(),
+                shift: self.modal_selected_shift,
+                ctrl: self.modal_selected_ctrl,
+                alt: self.modal_selected_alt,
+            };
+            if let Some(at) = self.save_bind(self.editing_bind, button) {
+                self.selected_bind = Some(at);
+                changed = true;
+            }
+        }
+        self.close_modal();
+        changed
+    }
+}
+
 thread_local! {
     static STYLUS_STATE: RefCell<StylusState> = RefCell::new(StylusState::default());
+}
+
+/// The drawer's settings file: [`STORE_FILE`] beside `ui.json` in the settings folder (`prefs`), and
+/// `None` in a run without preferences (`VECTORCRAFT_NO_PREFS`), which keeps nothing.
+fn store_path() -> Option<std::path::PathBuf> {
+    if !prefs::prefs_enabled() {
+        return None;
+    }
+    Some(prefs::prefs_path()?.parent()?.join(STORE_FILE))
+}
+
+/// The drawer's state as its settings file keeps it: whether the drawer is open and its binds.
+fn state_to_json(state: &StylusState) -> Value {
+    json!({
+        "version": 1,
+        "drawer_open": state.drawer_open,
+        "binds": state.custom_buttons.iter().map(CustomButton::to_json).collect::<Vec<_>>(),
+    })
+}
+
+/// The drawer's state a settings file's JSON holds: whether the drawer is open (`false` when the
+/// row is missing) and its binds (at most [`MAX_BINDS`], rows that name no chord skipped).
+fn state_from_json(v: &Value) -> (bool, Vec<CustomButton>) {
+    let open = v.get("drawer_open").and_then(Value::as_bool).unwrap_or(false);
+    let binds: Vec<CustomButton> = v
+        .get("binds")
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().filter_map(CustomButton::from_json).take(MAX_BINDS).collect())
+        .unwrap_or_default();
+    (open, binds)
+}
+
+/// Read the drawer's saved state into `state`, once: the drawer and binds the last session left come
+/// back instead of the defaults, and the defaults are never written over them.
+fn load_state(state: &mut StylusState) {
+    if state.loaded {
+        return;
+    }
+    state.loaded = true;
+    let Some(path) = store_path() else { return };
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        log::warn!("stylus drawer: {} is not readable JSON; keeping the defaults", path.display());
+        return;
+    };
+    let (open, binds) = state_from_json(&v);
+    state.drawer_open = open;
+    state.custom_buttons = binds;
+}
+
+/// Write the drawer's state to its settings file atomically (`fileio::write_atomic`), so the app
+/// being killed while it writes leaves the file it had. A write that fails is logged and the drawer
+/// keeps working for the session.
+fn save_state(state: &StylusState) {
+    let Some(path) = store_path() else { return };
+    let Ok(bytes) = serde_json::to_vec_pretty(&state_to_json(state)) else { return };
+    if let Some(dir) = path.parent() {
+        // A folder that can't be made makes the write below fail and say so.
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = fileio::write_atomic(&path, &bytes) {
+        log::warn!("stylus drawer: could not save {}: {e}", path.display());
+    }
+}
+
+/// Open or close the drawer and keep the choice for the next start.
+fn set_drawer_open(open: bool) {
+    STYLUS_STATE.with(|state| {
+        let mut s = state.borrow_mut();
+        load_state(&mut s);
+        if s.drawer_open != open {
+            s.drawer_open = open;
+            save_state(&s);
+        }
+    });
+}
+
+/// Write the drawer's state to its settings file now: the app calls it when it quits, so what
+/// changed since the last save is kept. Nothing is written when the drawer was never shown.
+pub fn save_state_on_exit() {
+    STYLUS_STATE.with(|state| {
+        let s = state.borrow();
+        if s.loaded {
+            save_state(&s);
+        }
+    });
 }
 
 /// Computes the [`PenPose`] from Android tilt and orientation radians.
@@ -326,44 +637,35 @@ fn show_keyboard_modal(ctx: &egui::Context) {
         if !s.show_keyboard_modal {
             return;
         }
+        let title = if s.editing_bind.is_some() { t("Edit Bind") } else { t("New Bind") };
+        let (mut done, mut cancel) = (false, false);
 
-        egui::Window::new("PC Keyboard Chord Builder")
+        egui::Window::new(title)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.heading("Select Chord Keys & Modifiers");
+                ui.heading(t("Select Chord Keys & Modifiers"));
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut s.modal_selected_shift, "Shift");
                     ui.checkbox(&mut s.modal_selected_ctrl, "Ctrl");
                     ui.checkbox(&mut s.modal_selected_alt, "Alt");
                 });
+                ui.horizontal(|ui| {
+                    ui.label(t("Name:"));
+                    ui.add(egui::TextEdit::singleline(&mut s.modal_name).desired_width(180.0));
+                });
                 ui.separator();
-                ui.label("Select keys (click to toggle):");
-
-                let keys_to_show = [
-                    (egui::Key::A, "A"), (egui::Key::B, "B"), (egui::Key::C, "C"), (egui::Key::D, "D"),
-                    (egui::Key::E, "E"), (egui::Key::F, "F"), (egui::Key::G, "G"), (egui::Key::H, "H"),
-                    (egui::Key::I, "I"), (egui::Key::J, "J"), (egui::Key::K, "K"), (egui::Key::L, "L"),
-                    (egui::Key::M, "M"), (egui::Key::N, "N"), (egui::Key::O, "O"), (egui::Key::P, "P"),
-                    (egui::Key::Q, "Q"), (egui::Key::R, "R"), (egui::Key::S, "S"), (egui::Key::T, "T"),
-                    (egui::Key::U, "U"), (egui::Key::V, "V"), (egui::Key::W, "W"), (egui::Key::X, "X"),
-                    (egui::Key::Y, "Y"), (egui::Key::Z, "Z"),
-                    (egui::Key::Num0, "0"), (egui::Key::Num1, "1"), (egui::Key::Num2, "2"), (egui::Key::Num3, "3"),
-                    (egui::Key::Num4, "4"), (egui::Key::Num5, "5"), (egui::Key::Num6, "6"), (egui::Key::Num7, "7"),
-                    (egui::Key::Num8, "8"), (egui::Key::Num9, "9"),
-                    (egui::Key::Space, "Space"), (egui::Key::Enter, "Enter"), (egui::Key::Escape, "Esc"),
-                    (egui::Key::Backspace, "Backspace"), (egui::Key::Delete, "Delete"),
-                ];
+                ui.label(t("Select keys (click to toggle):"));
 
                 egui::Grid::new("keyboard_modal_grid").num_columns(6).show(ui, |ui| {
-                    for (i, (k, name)) in keys_to_show.iter().enumerate() {
+                    for (i, (k, name)) in CHORD_KEYS.iter().enumerate() {
                         let selected = s.modal_selected_keys.contains(k);
                         let bg = if selected { egui::Color32::from_rgb(50, 120, 220) } else { egui::Color32::from_black_alpha(100) };
                         if ui.add(egui::Button::new(egui::RichText::new(*name).monospace().size(12.0)).fill(bg)).clicked() {
                             if selected {
                                 s.modal_selected_keys.retain(|x| x != k);
-                            } else {
+                            } else if s.modal_selected_keys.len() < MAX_BIND_KEYS {
                                 s.modal_selected_keys.push(*k);
                             }
                         }
@@ -375,52 +677,88 @@ fn show_keyboard_modal(ctx: &egui::Context) {
 
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button("Готово").clicked() {
-                        if !s.modal_selected_keys.is_empty() || s.modal_selected_shift || s.modal_selected_ctrl || s.modal_selected_alt {
-                            let mut label_parts = vec![];
-                            if s.modal_selected_ctrl { label_parts.push("Ctrl".to_string()); }
-                            if s.modal_selected_shift { label_parts.push("Shift".to_string()); }
-                            if s.modal_selected_alt { label_parts.push("Alt".to_string()); }
-                            for k in &s.modal_selected_keys {
-                                label_parts.push(format!("{:?}", k));
-                            }
-                            let label = label_parts.join("+");
-                           let keys = s.modal_selected_keys.clone();
-let shift = s.modal_selected_shift;
-let ctrl = s.modal_selected_ctrl;
-let alt = s.modal_selected_alt;
-s.custom_buttons.push(CustomButton {
-    label,
-    keys,
-    shift,
-    ctrl,
-    alt,
-});
-                        }
-                        s.show_keyboard_modal = false;
-                        s.modal_selected_keys.clear();
-                        s.modal_selected_shift = false;
-                        s.modal_selected_ctrl = false;
-                        s.modal_selected_alt = false;
+                    if ui.button(t("Done")).clicked() {
+                        done = true;
                     }
-                    if ui.button("Отмена").clicked() {
-                        s.show_keyboard_modal = false;
-                        s.modal_selected_keys.clear();
-                        s.modal_selected_shift = false;
-                        s.modal_selected_ctrl = false;
-                        s.modal_selected_alt = false;
+                    if ui.button(t("Cancel")).clicked() {
+                        cancel = true;
                     }
                 });
             });
+
+        if done && s.confirm_modal() {
+            save_state(&s);
+        } else if cancel {
+            s.close_modal();
+        }
     });
+}
+
+/// Pick custom bind `index` in the drawer and send its chord.
+fn run_bind(index: usize) {
+    STYLUS_STATE.with(|state| {
+        let mut s = state.borrow_mut();
+        s.select_bind(index);
+        if let Some(bind) = s.custom_buttons.get(index).cloned() {
+            send_chord_action(&mut s, &bind.keys, bind.shift, bind.ctrl, bind.alt);
+        }
+    });
+}
+
+/// Open the chord builder on custom bind `index`, its keys, modifiers and name picked.
+fn edit_bind(index: usize) {
+    STYLUS_STATE.with(|state| {
+        let mut s = state.borrow_mut();
+        load_state(&mut s);
+        s.open_edit_bind_modal(index);
+    });
+}
+
+/// Delete custom bind `index` and save the drawer's state at once.
+fn delete_bind(index: usize) {
+    STYLUS_STATE.with(|state| {
+        let mut s = state.borrow_mut();
+        load_state(&mut s);
+        if s.delete_bind(index) {
+            save_state(&s);
+        }
+    });
+}
+
+/// The custom binds in the drawer: each button picks the bind and sends its chord, its Edit button
+/// opens the chord builder on it and its Delete button removes it; the picked bind is highlighted.
+fn show_custom_binds(ui: &mut egui::Ui, binds: &[CustomButton], selected: Option<usize>) {
+    ui.separator();
+    ui.label(egui::RichText::new(t("Custom Binds")).strong().size(12.0));
+    for (i, cb) in binds.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let bg = if selected == Some(i) {
+                egui::Color32::from_rgb(50, 120, 220)
+            } else {
+                egui::Color32::from_black_alpha(120)
+            };
+            if ui.add(egui::Button::new(egui::RichText::new(&cb.label).monospace().size(12.0)).fill(bg)).clicked() {
+                run_bind(i);
+            }
+            if ui.button(t("Edit Bind")).clicked() {
+                edit_bind(i);
+            }
+            if ui.button(t("Delete Bind")).clicked() {
+                delete_bind(i);
+            }
+        });
+    }
 }
 
 /// Renders a sliding drawer on the right side of the screen with a tab `◀` / `▶`
 /// and buttons for modifiers (`Shift`, `Alt`, `Ctrl`), editing actions (`Undo`, `Redo`, `Delete`, `Duplicate`, `Group`, `Snap`, `▶`, `+`),
-/// supporting auto-reset and custom keyboard chord buttons in two columns.
+/// supporting auto-reset and custom keyboard chord buttons. Its open state and the custom binds are
+/// kept in the settings folder and come back at the next start.
 pub fn show_stylus_drawer(ctx: &egui::Context) {
+    // The saved state is read before anything is drawn or changed, so the defaults never overwrite it.
+    STYLUS_STATE.with(|state| load_state(&mut state.borrow_mut()));
     show_keyboard_modal(ctx);
-super::host_services::render_android_browser(ctx);
+    super::host_services::render_android_browser(ctx);
     let drawer_open = STYLUS_STATE.with(|state| state.borrow().drawer_open);
 
     if !drawer_open {
@@ -433,14 +771,14 @@ super::host_services::render_android_browser(ctx);
             .frame(egui::Frame::window(&ctx.global_style()).fill(egui::Color32::from_black_alpha(150)))
             .show(ctx, |ui| {
                 if ui.add(egui::Button::new(egui::RichText::new("◀").monospace().size(14.0)).fill(egui::Color32::TRANSPARENT)).clicked() {
-                    STYLUS_STATE.with(|s| s.borrow_mut().drawer_open = true);
+                    set_drawer_open(true);
                 }
             });
     } else {
         // Expanded: sliding drawer on the right side
-        let (shift, alt, ctrl, custom_buttons) = STYLUS_STATE.with(|state| {
+        let (shift, alt, ctrl, custom_buttons, selected_bind) = STYLUS_STATE.with(|state| {
             let s = state.borrow();
-            (s.sticky_shift, s.sticky_alt, s.sticky_ctrl, s.custom_buttons.clone())
+            (s.sticky_shift, s.sticky_alt, s.sticky_ctrl, s.custom_buttons.clone(), s.selected_bind)
         });
 
         egui::Window::new("StylusDrawer")
@@ -452,9 +790,9 @@ super::host_services::render_android_browser(ctx);
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui.add(egui::Button::new(egui::RichText::new("▶").monospace().size(14.0)).fill(egui::Color32::TRANSPARENT)).clicked() {
-                        STYLUS_STATE.with(|s| s.borrow_mut().drawer_open = false);
+                        set_drawer_open(false);
                     }
-                    ui.label(egui::RichText::new("Tools").strong().size(12.0));
+                    ui.label(egui::RichText::new(t("Tools")).strong().size(12.0));
                 });
                 ui.separator();
 
@@ -473,16 +811,7 @@ super::host_services::render_android_browser(ctx);
                 all_items.push(("Group".to_string(), Box::new(|s| send_key_action(s, egui::Key::G, false, true, false))));
                 all_items.push(("Snap".to_string(), Box::new(|s| send_key_action(s, egui::Key::S, false, false, false))));
                 all_items.push(("▶".to_string(), Box::new(|s| send_key_action(s, egui::Key::Enter, false, false, false))));
-                all_items.push(("+".to_string(), Box::new(|s| s.show_keyboard_modal = true)));
-
-                for cb in custom_buttons {
-                    let keys = cb.keys.clone();
-                    let shift_b = cb.shift;
-                    let ctrl_b = cb.ctrl;
-                    let alt_b = cb.alt;
-                    let label = cb.label.clone();
-                    all_items.push((label, Box::new(move |s| send_chord_action(s, &keys, shift_b, ctrl_b, alt_b))));
-                }
+                all_items.push(("+".to_string(), Box::new(|s| s.open_new_bind_modal())));
 
                 egui::Grid::new("stylus_drawer_grid").num_columns(2).show(ui, |ui| {
                     for (i, (name, action)) in all_items.into_iter().enumerate() {
@@ -510,6 +839,10 @@ super::host_services::render_android_browser(ctx);
                         }
                     }
                 });
+
+                if !custom_buttons.is_empty() {
+                    show_custom_binds(ui, &custom_buttons, selected_bind);
+                }
             });
     }
 }

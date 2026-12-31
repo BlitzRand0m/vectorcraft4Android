@@ -40,7 +40,7 @@ pub fn read(folder: &str) -> Vec<Vec<u8>> {
 fn keep_permission(uri: &str) {
     let Some(mut env) = attach() else { return };
     let Some(context) = context() else { return };
-    let Ok(tree) = parse_uri(&mut env, uri) else { return };
+    let Ok(tree) = parse_uri(&mut *env, uri) else { return };
     let resolver = env.call_method(&context, "getContentResolver", "()Landroid/content/ContentResolver;", &[]).ok().and_then(|v| v.l().ok());
     let Some(resolver) = resolver else { return };
     // Intent.FLAG_GRANT_READ_URI_PERMISSION = 0x00000001.
@@ -53,8 +53,10 @@ fn keep_permission(uri: &str) {
     );
 }
 
-/// A Java environment for the calling thread, or none when the VM can't be reached.
-fn attach() -> Option<jni::JNIEnv<'static>> {
+/// A Java environment for the calling thread, or none when the VM can't be reached. The thread
+/// stays attached while the returned guard is held, and is detached again when the guard is
+/// dropped: the guard lives as long as the caller uses the environment it gives access to.
+fn attach() -> Option<jni::AttachGuard<'static>> {
     let ctx = ndk_context::android_context();
     let vm = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }.ok()?;
     vm.attach_current_thread().ok()
@@ -71,9 +73,9 @@ fn context<'a>() -> Option<jni::objects::JObject<'a>> {
 fn read_tree(uri: &str) -> Vec<Vec<u8>> {
     let Some(mut env) = attach() else { return Vec::new() };
     let Some(context) = context() else { return Vec::new() };
-    let Ok(tree) = parse_uri(&mut env, uri) else { return Vec::new() };
-    let Ok(root_id) = tree_document_id(&mut env, &tree) else { return Vec::new() };
-    let Ok(root) = child_doc(&mut env, &tree, &root_id) else { return Vec::new() };
+    let Ok(tree) = parse_uri(&mut *env, uri) else { return Vec::new() };
+    let Ok(root_id) = tree_document_id(&mut *env, &tree) else { return Vec::new() };
+    let Ok(root) = child_doc(&mut *env, &tree, &root_id) else { return Vec::new() };
     let mut out = Vec::new();
     let mut stack = vec![(root, 0usize)];
     let mut seen = 0usize;
@@ -81,18 +83,18 @@ fn read_tree(uri: &str) -> Vec<Vec<u8>> {
         if depth > MAX_DEPTH || seen >= MAX_ENTRIES || out.len() >= vectorcraft_ui_egui::user_fonts::MAX_FILES {
             break;
         }
-        let Some(children) = children(&mut env, &context, &doc) else { continue };
+        let Some(children) = children(&mut *env, &context, &doc) else { continue };
         for (id, name, mime) in children {
             seen += 1;
             if seen >= MAX_ENTRIES {
                 break;
             }
             if mime == "vnd.android.document/directory" {
-                if let Ok(child) = child_doc(&mut env, &tree, &id) {
+                if let Ok(child) = child_doc(&mut *env, &tree, &id) {
                     stack.push((child, depth + 1));
                 }
             } else if is_font_name(&name) {
-                if let Some(bytes) = read_document(&mut env, &context, &tree, &id) {
+                if let Some(bytes) = read_document(&mut *env, &context, &tree, &id) {
                     out.push(bytes);
                 }
             }
