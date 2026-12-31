@@ -26,6 +26,8 @@ mod clipboard;
 mod compositor_gpu;
 mod control_server;
 mod cursor_theme;
+#[cfg(target_os = "android")]
+mod font_folder;
 #[cfg(feature = "wgpu")]
 mod gpu;
 #[cfg(target_os = "linux")]

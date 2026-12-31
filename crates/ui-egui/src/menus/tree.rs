@@ -374,6 +374,10 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
             "Type",
             vec![
                 sub("Font", font_items(english_names)),
+                // The user's own fonts folder: its fonts are listed with the device's own
+                // ([`crate::user_fonts`]).
+                c("Fonts Folder…", crate::user_fonts::COMMAND),
+                c("Clear Fonts Folder", crate::user_fonts::CLEAR),
                 sub("Recent Fonts", RECENT_FONT_IDS.iter().map(|id| c("Recent Font", id)).collect()),
                 sub("Size", TYPE_SIZES.iter().map(|(l, n)| cp(l, "text.setStyle", json!({ "size": n }))).collect()),
                 c("Bold", "type.bold"),

@@ -131,6 +131,18 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
         "",
         "{folder?} Type › Find Font's Find in Folder…: asks for a folder (or takes folder), then opens Missing Fonts looking there for the files of the fonts the active document misses (text.findFontFiles). Disabled where there is no folder picker (the web)",
     ),
+    (
+        crate::user_fonts::COMMAND,
+        "Fonts Folder…",
+        "",
+        "{folder?} Type › Fonts Folder…: asks for a folder of the user's own fonts (or takes folder), keeps it in the `fontsFolder` preference and reads its .ttf, .otf, .ttc and .otc files with their subfolders, adding their families to the font list the device's own are in (on Android the folder picker's `content://` tree URI is kept with a persistable permission, read at each start). Wait for the walk to answer: the families count is in `userFonts` (ui.fontsFolder.status). Disabled where there is no folder picker (the web)",
+    ),
+    (
+        crate::user_fonts::CLEAR,
+        "Clear Fonts Folder",
+        "",
+        "{} Type › Clear Fonts Folder: stop reading the fonts folder (clears the `fontsFolder` preference); the fonts it added stay listed until the next start",
+    ),
     ("file.recentFiles", "Recent Files", "", "{} → [path…] most recent first"),
     (
         "file.export.svg",

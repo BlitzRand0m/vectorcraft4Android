@@ -12,7 +12,7 @@ use super::{
     Arc, AutomationRoots, ControlRequest, Ordering, Receiver, Session, UiState, Value, VectorcraftApp, View, ViewInfo, background, canvas, chrome,
     clipboard_probe, dialogs, export_progress, file_access, fileio, font_menu, graphics, i18n, io, json, menus, native_menu, opening, palette,
     panel_docking, panels, picks, place, placing, plugin_runs, prefs_dialog, recovery, screen_color, scrub, shortcut_editor, shortcuts, theme,
-    titlebar, toolbar, tools_float, trace_runs, unsaved, updates_ui, widgets,
+    titlebar, toolbar, tools_float, trace_runs, unsaved, updates_ui, user_fonts, widgets,
 };
 
 mod clipboard;
@@ -124,6 +124,7 @@ impl VectorcraftApp {
             system_paste_at: f64::NEG_INFINITY,
             clipboard_probe: None,
             picks: picks::Picks::default(),
+            user_fonts: user_fonts::UserFonts::default(),
             screen_sampler: None,
             font_check: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -297,6 +298,10 @@ impl VectorcraftApp {
             self.refresh_installed_fonts(false);
         }
         self.poll_font_check(ctx);
+        // The user's fonts folder (Type › Fonts Folder…): read the saved one once, then take the
+        // answer of a walk that finished (its fonts join the device's in the list).
+        crate::user_fonts::read_saved_at_start(self);
+        crate::user_fonts::poll(self, ctx);
         picks::poll(self, ctx);
         // A Paste the host read before this iteration's formats were written must still wait for
         // them, even if the worker below finishes them during this same tick.

@@ -460,6 +460,7 @@ font-technology	Variable	Вариативные
 	Above Text	Над текстом
 	Position Panel Above Text	Расположить панель над текстом
 	Clear Appearance	Очистить оформление
+	Clear Fonts Folder	Очистить папку шрифтов
 	Clear Guides	Удалить направляющие
 	Clear Overrides	Очистить переопределения
 	Clear Recent Files	Очистить список последних файлов
@@ -1248,6 +1249,7 @@ file-filter	Templates	Шаблоны
 	Variable Font	Вариативный шрифт
 	Font:	Шрифт:
 	Fonts	Шрифты
+	Fonts Folder…	Папка шрифтов…
 	Fonts in Document	Шрифты в документе
 	Fonts in Document: {count}	Шрифты в документе: {count}
 	Fonts whose licence doesn't allow embedding are not copied.	Шрифты, лицензия которых не допускает внедрение, не копируются.

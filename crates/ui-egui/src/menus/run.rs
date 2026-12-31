@@ -148,6 +148,8 @@ fn run_ui_part2(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<
     let r = match id {
         "ui.missingFontsDialog" => crate::dialogs::missing_fonts::open_command(app, s("folder")),
         "ui.findFontsInFolder" => crate::dialogs::missing_fonts::find_in_folder_command(app, s("folder")),
+        crate::user_fonts::COMMAND => crate::user_fonts::choose(app, s("folder")),
+        crate::user_fonts::CLEAR => crate::user_fonts::clear(app),
         "file.clearRecent" => {
             app.ui.recent_files.clear();
             Ok(Value::Null)

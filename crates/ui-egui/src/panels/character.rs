@@ -800,6 +800,33 @@ fn font_height_reference(app: &mut VectorcraftApp, ui: &mut Ui, width: f32) {
     }
 }
 
+/// The user's fonts folder row of the Character panel, `width` wide: Fonts Folder… (a folder
+/// dialog where the host shows one), the folder chosen while there is one, and Clear Fonts Folder.
+/// The fonts of the folder are listed with the device's own ([`crate::user_fonts`]).
+fn fonts_folder(app: &mut VectorcraftApp, ui: &mut Ui, width: f32) {
+    let t = Tokens::get(ui.ctx());
+    let chosen = crate::user_fonts::chosen(app);
+    let pick = crate::user_fonts::can_pick(app);
+    if chosen.is_none() && !pick {
+        return;
+    }
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        if pick && widgets::flat_button(ui, tl!("Fonts Folder…"), 120.0).clicked() {
+            crate::menus::invoke(app, crate::user_fonts::COMMAND, json!({}));
+        }
+        if let Some(folder) = &chosen {
+            // The folder's name (the last path element) with the whole path on hover.
+            let name = folder.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(folder.as_str());
+            let label = ui.add(egui::Label::new(egui::RichText::new(name).size(11.5).color(t.text_dim)).truncate());
+            label.on_hover_text(folder.as_str());
+            if widgets::flat_button(ui, tl!("Clear Fonts Folder"), (width / 2.0).max(80.0)).clicked() {
+                crate::menus::invoke(app, crate::user_fonts::CLEAR, json!({}));
+            }
+        }
+    });
+}
+
 /// The font family menu and the font style dropdown of style `s` (Character and Properties panels,
 /// Control bar), with their `ids` and `widths`.
 pub(crate) fn font_pickers(app: &mut VectorcraftApp, ui: &mut Ui, s: &CharStyle, ids: (&str, &str), widths: (f32, f32)) {
@@ -895,6 +922,11 @@ pub(crate) fn control_bar(app: &mut VectorcraftApp, ui: &mut Ui) {
         show(app, ui);
     });
     font_pickers(app, ui, &s, ("cb-font", "cb-font-style"), (150.0, 96.0));
+    // The user's own fonts folder (Type › Fonts Folder…): right under the font pickers, the fonts
+    // it adds are listed in them. A folder dialog is asked for only where the host shows one.
+    if crate::user_fonts::can_pick(app) && widgets::flat_button(ui, tl!("Fonts Folder…"), 104.0).clicked() {
+        crate::menus::invoke(app, crate::user_fonts::COMMAND, json!({}));
+    }
     size_field(app, ui, "cb-font-size", 96.0);
     ui.add_space(4.0);
     ui.separator();
@@ -955,6 +987,7 @@ fn attributes(app: &mut VectorcraftApp, ui: &mut Ui) {
         widgets::arm_field_focus(ui.ctx(), f.salt());
     }
     font_pickers(app, ui, &s, ("ch-font", "ch-style"), (w - 4.0, w - 4.0));
+    fonts_folder(app, ui, w);
     variable_font(app, ui, &s, w - 4.0);
     ui.add_space(2.0);
     let hidden = pstate::<bool>(ui.ctx(), "ch-hide-options");

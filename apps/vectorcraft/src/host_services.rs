@@ -622,6 +622,11 @@ pub(crate) fn services(parent: Parent, ui: egui::Context) -> Services {
         // Links panel: Edit Original; Package: Show Package. Relink to Folder and Package pick folders.
         open_file: Some(Box::new(open_file)),
         pick_folder: Some(Box::new(move || pick_now(PickRequest::Folder, &p4).into_iter().next())),
+        // Android: the folder picker's answer is a `content://` tree URI under Scoped Storage, so
+        // the user's fonts folder is read through the document provider (`font_folder`), and the
+        // permission it grants is kept across restarts.
+        #[cfg(target_os = "android")]
+        read_font_folder: Some(std::sync::Arc::new(font_folder::read) as vectorcraft_ui_egui::FontFolderFn),
         // Sample Color from Screen: the system's color sampler.
         #[cfg(target_os = "macos")]
         screen_color: Some(mac_screen_color::sampler(sampled_ui)),

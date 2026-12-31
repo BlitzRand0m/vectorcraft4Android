@@ -65,6 +65,12 @@ pub(crate) fn browsable_url(url: &str) -> Result<(), String> {
 /// Shows a file in the system file manager, or opens it in its app.
 pub type RevealFn = Box<dyn FnMut(&str) -> Result<(), String>>;
 
+/// Reads the font files (their bytes) of the user's fonts folder — a plain folder at a path, or on
+/// Android a `content://` tree URI a folder picker granted — its subfolders included.
+/// [`crate::user_fonts`]'s walk calls it on a thread of its own; without it the file system walk
+/// runs (nothing on the web, which reads no folders).
+pub type FontFolderFn = Arc<dyn Fn(&str) -> Vec<Vec<u8>> + Send + Sync>;
+
 /// Platform services injected by the host app (desktop or web).
 #[derive(Default)]
 pub struct Services {
@@ -118,6 +124,9 @@ pub struct Services {
     pub open_file: Option<RevealFn>,
     /// Show a folder picker; returns its path (desktop: Relink to Folder, Package).
     pub pick_folder: Option<Box<dyn FnMut() -> Option<String>>>,
+    /// The user's fonts folder ([`crate::user_fonts`]): reads its font files. Set by the hosts that
+    /// can read what the folder picker grants (Android's `content://` tree URIs).
+    pub read_font_folder: Option<FontFolderFn>,
     /// Show the system's color sampler, which picks a color anywhere on the screen (macOS, and
     /// browsers with an EyeDropper): Sample Color from Screen ([`screen_color`]). Without it that
     /// command answers with an error and the Color Picker's eyedropper button is gray.
