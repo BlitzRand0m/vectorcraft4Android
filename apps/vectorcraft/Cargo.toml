@@ -30,11 +30,11 @@ name = "android.permission.MANAGE_EXTERNAL_STORAGE"
 
 [package.metadata.android.application]
 icon = "@mipmap/ic_launcher"
-label = "VectorCraft"
+label = "Illustrator"
 theme = "@style/VectorCraftTheme"
 
 [package.metadata.android.application.activity]
-label = "VectorCraft"
+label = "Illustrator"
 theme = "@style/VectorCraftTheme"
 config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|locale|layoutDirection"
 launch_mode = "singleTask"

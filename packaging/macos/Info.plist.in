@@ -37,9 +37,9 @@
     <string>zh-Hant</string>
   </array>
   <key>CFBundleDisplayName</key>
-  <string>VectorCraft</string>
+  <string>Illustrator</string> <!-- brand-ok: the app's own name -->
   <key>CFBundleName</key>
-  <string>VectorCraft</string>
+  <string>Illustrator</string> <!-- brand-ok: the app's own name -->
   <key>CFBundleExecutable</key>
   <string>VectorCraft</string>
   <key>CFBundleIdentifier</key>
@@ -83,13 +83,13 @@
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
-      <key>CFBundleTypeName</key><string>VectorCraft Document</string>
+      <key>CFBundleTypeName</key><string>Illustrator Document</string> <!-- brand-ok: the app's own name -->
       <key>LSItemContentTypes</key><array><string>ai.storyteller.vectorcraft.document</string></array>
       <key>CFBundleTypeRole</key><string>Editor</string>
       <key>LSHandlerRank</key><string>Owner</string>
     </dict>
     <dict>
-      <key>CFBundleTypeName</key><string>VectorCraft Template</string>
+      <key>CFBundleTypeName</key><string>Illustrator Template</string> <!-- brand-ok: the app's own name -->
       <key>CFBundleTypeExtensions</key><array><string>vctemplate</string></array>
       <key>CFBundleTypeRole</key><string>Editor</string>
       <key>LSHandlerRank</key><string>Owner</string>
@@ -155,7 +155,7 @@
       <key>UTTypeIdentifier</key>
       <string>ai.storyteller.vectorcraft.document</string>
       <key>UTTypeDescription</key>
-      <string>VectorCraft Document</string>
+      <string>Illustrator Document</string> <!-- brand-ok: the app's own name -->
       <key>UTTypeConformsTo</key>
       <array>
         <string>public.data</string>

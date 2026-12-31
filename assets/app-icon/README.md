@@ -1,30 +1,22 @@
 # VectorCraft app icon
 
-**Creature:** a regal engraved dragon, VectorCraft's mascot.
+**Mark:** an orange "Ai" monogram on a dark rounded tile — `#ff9a00` on `#300`
+(`rgb(51, 0, 0)`), the letterforms drawn as vector paths.
 
-**Style:** an engraving-style portrait in the Crafting Apps owl template (the FilmCraft owl): a tight
-head-and-shoulders portrait on a full-bleed field, no frame or roundel, with the body running off the tile.
+**Tile:** `viewBox="0 0 250 250"` (explicit `width`/`height` of 250), a rounded square with
+`rx=42.74` (17 % of the side, the Android squircle). No frame or roundel; the macOS files add
+Apple's transparent margin (tile = 824/1024 of the canvas); Windows and Linux use the tile edge to
+edge, and `ic_launcher_round.png` is masked to a circle.
 
-**Palette** (exactly three colours):
-
-| Colour | Hex | Used for |
-|---|---|---|
-| Ink | `#0b0b0c` | line work and contour |
-| Paper | `#efe9dc` | the figure |
-| VectorCraft colour | `#e8573f` | the full-bleed field |
-
-**Tile:** `viewBox="0 0 512 512"`, a rounded square with `rx=112`, clipped. The macOS files add Apple's
-transparent margin (tile = 824/1024 of the canvas); Windows and Linux use the tile edge to edge.
-
-**Provenance:** the owner's original ArtCraft drawing, vectorised. `vectorcraft.svg` is the canonical
+**Provenance:** the owner's original drawing, vectorised. `vectorcraft.svg` is the canonical
 artwork. Licence: see `LICENSE.txt`.
 
 ## Files
 
 | File | What | Used by |
 |---|---|---|
-| `vectorcraft.svg` | master vector (traced at 2048 px, about 700 KB) | source for everything below |
-| `vectorcraft-small.svg` | lighter vector (traced at 1024 px, about 370 KB) | `hicolor/scalable` |
+| `vectorcraft.svg` | master vector (the 250 px monogram, about 0.7 KB) | source for everything below |
+| `vectorcraft-small.svg` | the same vector, for the scalable theme icon | `hicolor/scalable` |
 | `vectorcraft-1024.png` | full tile, 1024 px | docs, store listings |
 | `vectorcraft-macos-512.png` | tile with Apple margin, 512 px | runtime Dock icon (`apps/vectorcraft/src/main.rs`) |
 | `vectorcraft.icns` | macOS icon set, 16 to 1024 px | `cargo xtask bundle` (`CFBundleIconFile`) |

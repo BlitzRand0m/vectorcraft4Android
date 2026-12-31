@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=VectorCraft
+# brand-ok: the app's own name
+Name=Illustrator
 GenericName=Vector Graphics Editor
 Comment=Draw and edit vector illustrations, SVG and PDF
 Exec=vectorcraft %F
