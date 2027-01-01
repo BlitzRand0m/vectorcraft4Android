@@ -80,7 +80,7 @@ impl eframe::App for App {
         }
         file_access::unconfined(|| self.app.ui(ui));
         #[cfg(target_os = "android")]
-        super::android_stylus::show_floating_modifiers(ui.ctx());
+        super::android_stylus::show_floating_modifiers(ui.ctx(), self.app.session.prefs.block_finger);
         // Preferences are written when confirmed and when the panel, toolbar or drawer layout
         // changes, not only at exit: a session ended any other way (the system shutting down,
         // the process ended or crashing) used to lose them (#1747), and on Android the layout

@@ -376,6 +376,42 @@ impl StylusState {
 
 thread_local! {
     static STYLUS_STATE: RefCell<StylusState> = RefCell::new(StylusState::default());
+    /// The touch contacts of the current gesture the shell has seen.
+    static ACTIVE_TOUCHES: RefCell<Vec<egui::TouchId>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keep [`touch::source`] in step with the shell's pointer events: a touch contact is a finger,
+/// pointer events with no finger down are a mouse or a pen (a pen already reported stays a pen).
+fn sync_pointer_source(raw: &egui::RawInput) {
+    for ev in &raw.events {
+        match ev {
+            Event::Touch { id, phase, .. } => {
+                ACTIVE_TOUCHES.with(|t| {
+                    let mut t = t.borrow_mut();
+                    match phase {
+                        egui::TouchPhase::Start => {
+                            if !t.contains(id) {
+                                t.push(*id);
+                            }
+                        }
+                        egui::TouchPhase::End | egui::TouchPhase::Cancel => t.retain(|x| x != id),
+                        egui::TouchPhase::Move => {}
+                    }
+                });
+                if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) {
+                    touch::set_source(Source::Finger);
+                } else if ACTIVE_TOUCHES.with(|t| t.borrow().is_empty()) {
+                    touch::set_source(Source::Mouse);
+                }
+            }
+            Event::PointerButton { .. } | Event::PointerMoved(_) => {
+                if ACTIVE_TOUCHES.with(|t| t.borrow().is_empty()) && touch::source() != Source::Pen {
+                    touch::set_source(Source::Mouse);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The drawer's settings file: [`STORE_FILE`] beside `ui.json` in the settings folder (`prefs`), and
@@ -649,7 +685,7 @@ fn send_chord_action(s: &mut StylusState, keys: &[egui::Key], shift: bool, ctrl:
     }
 }
 
-fn show_keyboard_modal(ctx: &egui::Context) {
+fn show_keyboard_modal(ctx: &egui::Context, blocked: bool) {
     STYLUS_STATE.with(|state| {
         let mut s = state.borrow_mut();
         if !s.show_keyboard_modal {
@@ -665,13 +701,13 @@ fn show_keyboard_modal(ctx: &egui::Context) {
             .show(ctx, |ui| {
                 ui.heading(t("Select Chord Keys & Modifiers"));
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut s.modal_selected_shift, "Shift");
-                    ui.checkbox(&mut s.modal_selected_ctrl, "Ctrl");
-                    ui.checkbox(&mut s.modal_selected_alt, "Alt");
+                    ui.add_enabled(!blocked, egui::Checkbox::new(&mut s.modal_selected_shift, "Shift"));
+                    ui.add_enabled(!blocked, egui::Checkbox::new(&mut s.modal_selected_ctrl, "Ctrl"));
+                    ui.add_enabled(!blocked, egui::Checkbox::new(&mut s.modal_selected_alt, "Alt"));
                 });
                 ui.horizontal(|ui| {
                     ui.label(t("Name:"));
-                    ui.add(egui::TextEdit::singleline(&mut s.modal_name).desired_width(180.0));
+                    ui.add_enabled(!blocked, egui::TextEdit::singleline(&mut s.modal_name).desired_width(180.0));
                 });
                 ui.separator();
                 ui.label(t("Select keys (click to toggle):"));
@@ -680,7 +716,7 @@ fn show_keyboard_modal(ctx: &egui::Context) {
                     for (i, (k, name)) in CHORD_KEYS.iter().enumerate() {
                         let selected = s.modal_selected_keys.contains(k);
                         let bg = if selected { egui::Color32::from_rgb(50, 120, 220) } else { egui::Color32::from_black_alpha(100) };
-                        if ui.add(egui::Button::new(egui::RichText::new(*name).monospace().size(12.0)).fill(bg)).clicked() {
+                        if ui.add_enabled(!blocked, egui::Button::new(egui::RichText::new(*name).monospace().size(12.0)).fill(bg)).clicked() {
                             if selected {
                                 s.modal_selected_keys.retain(|x| x != k);
                             } else if s.modal_selected_keys.len() < MAX_BIND_KEYS {
@@ -695,10 +731,10 @@ fn show_keyboard_modal(ctx: &egui::Context) {
 
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button(t("Done")).clicked() {
+                    if ui.add_enabled(!blocked, egui::Button::new(t("Done"))).clicked() {
                         done = true;
                     }
-                    if ui.button(t("Cancel")).clicked() {
+                    if ui.add_enabled(!blocked, egui::Button::new(t("Cancel"))).clicked() {
                         cancel = true;
                     }
                 });
@@ -745,7 +781,7 @@ fn delete_bind(index: usize) {
 
 /// The custom binds in the drawer: each button picks the bind and sends its chord, its Edit button
 /// opens the chord builder on it and its Delete button removes it; the picked bind is highlighted.
-fn show_custom_binds(ui: &mut egui::Ui, binds: &[CustomButton], selected: Option<usize>) {
+fn show_custom_binds(ui: &mut egui::Ui, binds: &[CustomButton], selected: Option<usize>, blocked: bool) {
     ui.separator();
     ui.label(egui::RichText::new(t("Custom Binds")).strong().size(12.0));
     for (i, cb) in binds.iter().enumerate() {
@@ -755,13 +791,13 @@ fn show_custom_binds(ui: &mut egui::Ui, binds: &[CustomButton], selected: Option
             } else {
                 egui::Color32::from_black_alpha(120)
             };
-            if ui.add(egui::Button::new(egui::RichText::new(&cb.label).monospace().size(12.0)).fill(bg)).clicked() {
+            if ui.add_enabled(!blocked, egui::Button::new(egui::RichText::new(&cb.label).monospace().size(12.0)).fill(bg)).clicked() {
                 run_bind(i);
             }
-            if ui.button(t("Edit Bind")).clicked() {
+            if ui.add_enabled(!blocked, egui::Button::new(t("Edit Bind"))).clicked() {
                 edit_bind(i);
             }
-            if ui.button(t("Delete Bind")).clicked() {
+            if ui.add_enabled(!blocked, egui::Button::new(t("Delete Bind"))).clicked() {
                 delete_bind(i);
             }
         });
@@ -772,10 +808,11 @@ fn show_custom_binds(ui: &mut egui::Ui, binds: &[CustomButton], selected: Option
 /// and buttons for modifiers (`Shift`, `Alt`, `Ctrl`), editing actions (`Undo`, `Redo`, `Delete`, `Duplicate`, `Group`, `Snap`, `▶`, `+`),
 /// supporting auto-reset and custom keyboard chord buttons. Its open state and the custom binds are
 /// kept in the settings folder and come back at the next start.
-pub fn show_stylus_drawer(ctx: &egui::Context) {
+pub fn show_stylus_drawer(ctx: &egui::Context, block_finger: bool) {
     // The saved state is read before anything is drawn or changed, so the defaults never overwrite it.
     STYLUS_STATE.with(|state| load_state(&mut state.borrow_mut()));
-    show_keyboard_modal(ctx);
+    let blocked = touch::finger_blocked_with(block_finger);
+    show_keyboard_modal(ctx, blocked);
     super::host_services::render_android_browser(ctx);
     let drawer_open = STYLUS_STATE.with(|state| state.borrow().drawer_open);
 
@@ -788,7 +825,7 @@ pub fn show_stylus_drawer(ctx: &egui::Context) {
             .anchor(egui::Align2::RIGHT_CENTER, egui::vec2(0.0, 0.0))
             .frame(egui::Frame::window(&ctx.global_style()).fill(egui::Color32::from_black_alpha(150)))
             .show(ctx, |ui| {
-                if ui.add(egui::Button::new(egui::RichText::new("◀").monospace().size(14.0)).fill(egui::Color32::TRANSPARENT)).clicked() {
+                if ui.add_enabled(!blocked, egui::Button::new(egui::RichText::new("◀").monospace().size(14.0)).fill(egui::Color32::TRANSPARENT)).clicked() {
                     set_drawer_open(true);
                 }
             });
@@ -807,7 +844,7 @@ pub fn show_stylus_drawer(ctx: &egui::Context) {
             .frame(egui::Frame::window(&ctx.global_style()).fill(egui::Color32::from_black_alpha(200)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new("▶").monospace().size(14.0)).fill(egui::Color32::TRANSPARENT)).clicked() {
+                    if ui.add_enabled(!blocked, egui::Button::new(egui::RichText::new("▶").monospace().size(14.0)).fill(egui::Color32::TRANSPARENT)).clicked() {
                         set_drawer_open(false);
                     }
                     ui.label(egui::RichText::new(t("Tools")).strong().size(12.0));
@@ -845,7 +882,7 @@ pub fn show_stylus_drawer(ctx: &egui::Context) {
                             egui::Color32::from_black_alpha(120)
                         };
 
-                        if ui.add(egui::Button::new(egui::RichText::new(name).monospace().size(12.0)).fill(bg)).clicked() {
+                        if ui.add_enabled(!blocked, egui::Button::new(egui::RichText::new(name).monospace().size(12.0)).fill(bg)).clicked() {
                             STYLUS_STATE.with(|s| {
                                 let mut st = s.borrow_mut();
                                 action(&mut st);
@@ -859,20 +896,21 @@ pub fn show_stylus_drawer(ctx: &egui::Context) {
                 });
 
                 if !custom_buttons.is_empty() {
-                    show_custom_binds(ui, &custom_buttons, selected_bind);
+                    show_custom_binds(ui, &custom_buttons, selected_bind, blocked);
                 }
             });
     }
 }
 
 /// Compatibility alias for show_stylus_drawer
-pub fn show_floating_modifiers(ctx: &egui::Context) {
-    show_stylus_drawer(ctx);
+pub fn show_floating_modifiers(ctx: &egui::Context, block_finger: bool) {
+    show_stylus_drawer(ctx, block_finger);
 }
 
 /// Rewrites pointer contact buttons when the stylus barrel button is pressed,
 /// and injects sticky modifiers and pending actions/events.
 pub fn raw_input_hook(raw: &mut egui::RawInput) {
+    sync_pointer_source(raw);
     STYLUS_STATE.with(|state| {
         let mut s = state.borrow_mut();
         let modifiers = egui::Modifiers {

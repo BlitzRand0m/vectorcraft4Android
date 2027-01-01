@@ -76,6 +76,12 @@ pub(crate) fn finger_blocked(prefs: &vectorcraft_engine::Prefs) -> bool {
     prefs.block_finger && pointer_is_finger()
 }
 
+/// A finger is blocked (`block`) while it drives the pointer ([`finger_blocked`], for callers
+/// that hold the setting and not the preferences).
+pub fn finger_blocked_with(block: bool) -> bool {
+    block && pointer_is_finger()
+}
+
 /// A palm a shell reads itself rests on the screen (`false`: it lifted): the canvas's contacts
 /// know nothing of it, so it lets no tool press begin ([`palm_reporting`]) and spoils the taps in
 /// progress; a stroke the pen makes goes on untouched.

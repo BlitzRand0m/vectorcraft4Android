@@ -22,6 +22,10 @@ class SafBridgeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent == null) {
+            finish()
+            return
+        }
         val requestId = intent.getIntExtra(EXTRA_REQUEST_ID, -1)
         val kind = intent.getIntExtra(EXTRA_KIND, KIND_OPEN)
         val mime = intent.getStringExtra(EXTRA_MIME) ?: "*/*"
@@ -120,10 +124,6 @@ class SafBridgeActivity : Activity() {
         return fromProvider ?: uri.lastPathSegment ?: "file"
     }
 
-    /** The picker's answer, implemented in Rust (`apps/vectorcraft/src/saf.rs`); URIs and display
-     *  names are newline-joined. */
-    external fun nativeOnResult(requestId: Int, ok: Boolean, uris: String, names: String, error: String?)
-
     companion object {
         private const val REQUEST = 0x5AF0
         private const val EXTRA_REQUEST_ID = "requestId"
@@ -141,17 +141,30 @@ class SafBridgeActivity : Activity() {
         @JvmStatic
         fun start(activity: Activity, requestId: Int, kind: Int, mime: String, title: String, initialUri: String) {
             activity.runOnUiThread {
-                val launch = Intent(activity, SafBridgeActivity::class.java).apply {
-                    putExtra(EXTRA_REQUEST_ID, requestId)
-                    putExtra(EXTRA_KIND, kind)
-                    putExtra(EXTRA_MIME, mime)
-                    putExtra(EXTRA_TITLE, title)
-                    putExtra(EXTRA_INITIAL_URI, initialUri)
-                    addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                try {
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        nativeOnResult(requestId, false, "", "", "activity is finishing")
+                        return@runOnUiThread
+                    }
+                    val launch = Intent(activity, SafBridgeActivity::class.java).apply {
+                        putExtra(EXTRA_REQUEST_ID, requestId)
+                        putExtra(EXTRA_KIND, kind)
+                        putExtra(EXTRA_MIME, mime)
+                        putExtra(EXTRA_TITLE, title)
+                        putExtra(EXTRA_INITIAL_URI, initialUri)
+                        addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    }
+                    activity.startActivity(launch)
+                } catch (e: Exception) {
+                    nativeOnResult(requestId, false, "", "", e.message ?: "cannot start picker")
                 }
-                activity.startActivity(launch)
             }
         }
     }
+
+    /** The picker's answer, implemented in Rust (`apps/vectorcraft/src/saf.rs`); URIs and display
+     *  names are newline-joined. */
+    @JvmStatic
+    external fun nativeOnResult(requestId: Int, ok: Boolean, uris: String, names: String, error: String?)
 }
 

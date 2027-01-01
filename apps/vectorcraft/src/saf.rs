@@ -67,14 +67,23 @@ pub fn take() -> Option<SafResult> {
     RESULT.lock().ok().and_then(|mut slot| slot.take())
 }
 
+/// The app's Java VM and its Activity's global reference, given by `android_main` (`AndroidApp`
+/// keeps the reference alive for as long as the app runs).
+static ANDROID: OnceLock<(usize, usize)> = OnceLock::new();
+
+/// Remember the app's Java VM and Activity before the first frame (call from `android_main`).
+pub fn init(app: &android_activity::AndroidApp) {
+    let _ = ANDROID.set((app.vm_as_ptr() as usize, app.activity_as_ptr() as usize));
+}
+
 /// The app's Java VM, made once (an `AttachGuard` borrows it for as long as it lives).
 fn vm() -> Option<&'static jni::JavaVM> {
     static VM: OnceLock<jni::JavaVM> = OnceLock::new();
     if let Some(vm) = VM.get() {
         return Some(vm);
     }
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }.ok()?;
+    let (vm_raw, _) = *ANDROID.get()?;
+    let vm = unsafe { jni::JavaVM::from_raw(vm_raw as *mut jni::sys::JavaVM) }.ok()?;
     Some(VM.get_or_init(|| vm))
 }
 
@@ -85,10 +94,101 @@ fn attach() -> Option<jni::AttachGuard<'static>> {
 
 /// The activity's context, as a JNI reference valid while the caller uses it.
 fn context<'a>() -> Option<jni::objects::JObject<'a>> {
-    let ctx = ndk_context::android_context();
-    Some(unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) })
+    let (_, activity) = *ANDROID.get()?;
+    Some(unsafe { jni::objects::JObject::from_raw(activity as jni::sys::jobject) })
 }
 
+/// Drop any Java exception a failed call left pending: the next JNI call on this thread would
+/// otherwise fail, or abort the process.
+fn clear_exception(env: &mut jni::JNIEnv<'_>) {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+}
+
+/// Call a method that takes no arguments and returns an object; clears any exception on failure.
+fn call0<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    obj: &jni::objects::JObject<'a>,
+    name: &str,
+    sig: &str,
+) -> Option<jni::objects::JObject<'a>> {
+    match env.call_method(obj, name, sig, &[]) {
+        Ok(v) => match v.l() {
+            Ok(o) => Some(o),
+            Err(_) => {
+                clear_exception(env);
+                None
+            }
+        },
+        Err(_) => {
+            clear_exception(env);
+            None
+        }
+    }
+}
+
+/// Find the app class `name` through the Activity's own class loader: a native thread attached to
+/// the VM has no Java stack frame, so `FindClass` looks in the system loader, which holds none of
+/// the app's classes.
+fn find_class<'a>(env: &mut jni::JNIEnv<'a>, activity: &jni::objects::JObject<'a>, name: &str) -> Option<jni::objects::JClass<'a>> {
+    let loader = match env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[]) {
+        Ok(v) => match v.l() {
+            Ok(o) => o,
+            Err(_) => {
+                clear_exception(env);
+                return None;
+            }
+        },
+        Err(_) => {
+            clear_exception(env);
+            return None;
+        }
+    };
+    if loader.is_null() {
+        return None;
+    }
+    let name = match env.new_string(name) {
+        Ok(s) => s,
+        Err(_) => {
+            clear_exception(env);
+            return None;
+        }
+    };
+    let class_class = match env.find_class("java/lang/Class") {
+        Ok(c) => c,
+        Err(_) => {
+            clear_exception(env);
+            return None;
+        }
+    };
+    let loaded = match env.call_static_method(
+        class_class,
+        "forName",
+        "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
+        &[
+            jni::objects::JValue::Object(&name),
+            jni::objects::JValue::Bool(jni::sys::JNI_TRUE),
+            jni::objects::JValue::Object(&loader),
+        ],
+    ) {
+        Ok(v) => match v.l() {
+            Ok(o) => o,
+            Err(_) => {
+                clear_exception(env);
+                return None;
+            }
+        },
+        Err(_) => {
+            clear_exception(env);
+            return None;
+        }
+    };
+    if loaded.is_null() {
+        return None;
+    }
+    Some(jni::objects::JClass::from(loaded))
+}
 
 /// Ask the system picker for `kind` (`KIND_*`), filtering by `mime`, suggesting `title` (Save) and
 /// starting in `initial_uri` when it isn't empty → the request id the answer carries, or `None` when
@@ -98,11 +198,14 @@ pub fn start(kind: i32, mime: &str, title: &str, initial_uri: &str) -> Option<i3
     let mut guard = attach()?;
     let env = &mut *guard;
     let activity = context()?;
-    let class = env.find_class("ai/storyteller/vectorcraft/SafBridgeActivity").ok()?;
+    if activity.is_null() {
+        return None;
+    }
+    let class = find_class(env, &activity, "ai.storyteller.vectorcraft.SafBridgeActivity")?;
     let mime = env.new_string(mime).ok()?;
     let title = env.new_string(title).ok()?;
     let initial = env.new_string(initial_uri).ok()?;
-    env.call_static_method(
+    let called = env.call_static_method(
         class,
         "start",
         "(Landroid/app/Activity;IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
@@ -114,8 +217,11 @@ pub fn start(kind: i32, mime: &str, title: &str, initial_uri: &str) -> Option<i3
             jni::objects::JValue::Object(&title),
             jni::objects::JValue::Object(&initial),
         ],
-    )
-    .ok()?;
+    );
+    if called.is_err() {
+        clear_exception(env);
+        return None;
+    }
     Some(id)
 }
 
@@ -136,7 +242,16 @@ pub extern "system" fn Java_ai_storyteller_vectorcraft_SafBridgeActivity_nativeO
     let error = if error.is_null() {
         None
     } else {
-        env.get_string(&jni::objects::JString::from(error)).ok().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.is_empty())
+        match env.get_string(&jni::objects::JString::from(error)) {
+            Ok(s) => {
+                let s = s.to_string_lossy().into_owned();
+                (!s.is_empty()).then_some(s)
+            }
+            Err(_) => {
+                clear_exception(&mut env);
+                None
+            }
+        }
     };
     store(SafResult { request_id, ok: ok != 0, uris, names, error });
 }
@@ -148,7 +263,10 @@ fn joined(env: &mut jni::JNIEnv<'_>, value: &jni::objects::JString<'_>) -> Vec<S
     }
     match env.get_string(value) {
         Ok(text) => text.to_string_lossy().split('\n').filter(|part| !part.is_empty()).map(str::to_string).collect(),
-        Err(_) => Vec::new(),
+        Err(_) => {
+            clear_exception(env);
+            Vec::new()
+        }
     }
 }
 
@@ -158,12 +276,22 @@ fn cache_dir() -> Option<PathBuf> {
     let mut guard = attach()?;
     let env = &mut *guard;
     let activity = context()?;
-    let file = env.call_method(&activity, "getCacheDir", "()Ljava/io/File;", &[]).ok()?.l().ok()?;
+    let file = call0(env, &activity, "getCacheDir", "()Ljava/io/File;")?;
     if file.is_null() {
         return None;
     }
-    let path = env.call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
-    let path = env.get_string(&jni::objects::JString::from(path)).ok()?.to_string_lossy().into_owned();
+    let path = call0(env, &file, "getAbsolutePath", "()Ljava/lang/String;")?;
+    if path.is_null() {
+        return None;
+    }
+    let jstr = jni::objects::JString::from(path);
+    let path = match env.get_string(&jstr) {
+        Ok(s) => s.to_string_lossy().into_owned(),
+        Err(_) => {
+            clear_exception(env);
+            return None;
+        }
+    };
     Some(PathBuf::from(path))
 }
 
@@ -203,17 +331,24 @@ fn write_bytes_to_content_uri(uri: &str, bytes: &[u8]) -> Result<(), String> {
     let mut guard = attach().ok_or("no JVM")?;
     let env = &mut *guard;
     let activity = context().ok_or("no context")?;
-    let resolver = env
-        .call_method(&activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])
-        .map_err(|e| e.to_string())?
-        .l()
-        .map_err(|e| e.to_string())?;
+    let resolver = call0(env, &activity, "getContentResolver", "()Landroid/content/ContentResolver;").ok_or("no content resolver")?;
+    if resolver.is_null() {
+        return Err("no content resolver".to_string());
+    }
     let uri_obj = parse_uri(env, uri)?;
-    let stream = env
-        .call_method(&resolver, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;", &[jni::objects::JValue::Object(&uri_obj)])
-        .map_err(|e| e.to_string())?
-        .l()
-        .map_err(|e| e.to_string())?;
+    let stream = match env.call_method(&resolver, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;", &[jni::objects::JValue::Object(&uri_obj)]) {
+        Ok(v) => match v.l() {
+            Ok(o) => o,
+            Err(_) => {
+                clear_exception(env);
+                return Err(format!("can't open {uri}"));
+            }
+        },
+        Err(_) => {
+            clear_exception(env);
+            return Err(format!("can't open {uri}"));
+        }
+    };
     if stream.is_null() {
         return Err(format!("can't open {uri}"));
     }
@@ -221,14 +356,24 @@ fn write_bytes_to_content_uri(uri: &str, bytes: &[u8]) -> Result<(), String> {
     while offset < bytes.len() {
         let end = (offset + CHUNK).min(bytes.len());
         let part = bytes.get(offset..end).ok_or("bad slice")?;
-        let array = env.byte_array_from_slice(part).map_err(|e| e.to_string())?;
-        env.call_method(
+        let array = match env.byte_array_from_slice(part) {
+            Ok(a) => a,
+            Err(_) => {
+                clear_exception(env);
+                return Err(format!("{uri}: out of memory"));
+            }
+        };
+        let written = env.call_method(
             &stream,
             "write",
             "([BII)V",
             &[jni::objects::JValue::Object(&array), jni::objects::JValue::Int(0), jni::objects::JValue::Int(part.len() as i32)],
-        )
-        .map_err(|e| e.to_string())?;
+        );
+        if written.is_err() {
+            clear_exception(env);
+            let _ = env.call_method(&stream, "close", "()V", &[]);
+            return Err(format!("can't write {uri}"));
+        }
         offset = end;
     }
     let _ = env.call_method(&stream, "flush", "()V", &[]);
@@ -251,12 +396,22 @@ fn files_dir() -> Option<PathBuf> {
     let mut guard = attach()?;
     let env = &mut *guard;
     let activity = context()?;
-    let file = env.call_method(&activity, "getFilesDir", "()Ljava/io/File;", &[]).ok()?.l().ok()?;
+    let file = call0(env, &activity, "getFilesDir", "()Ljava/io/File;")?;
     if file.is_null() {
         return None;
     }
-    let path = env.call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
-    let path = env.get_string(&jni::objects::JString::from(path)).ok()?.to_string_lossy().into_owned();
+    let path = call0(env, &file, "getAbsolutePath", "()Ljava/lang/String;")?;
+    if path.is_null() {
+        return None;
+    }
+    let jstr = jni::objects::JString::from(path);
+    let path = match env.get_string(&jstr) {
+        Ok(s) => s.to_string_lossy().into_owned(),
+        Err(_) => {
+            clear_exception(env);
+            return None;
+        }
+    };
     Some(PathBuf::from(path))
 }
 
@@ -279,22 +434,35 @@ fn copy_uri_to_file(uri: &str, dest: &std::path::Path) -> Result<(), String> {
     let mut guard = attach().ok_or("no JVM")?;
     let env = &mut *guard;
     let activity = context().ok_or("no context")?;
-    let resolver = env
-        .call_method(&activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])
-        .map_err(|e| e.to_string())?
-        .l()
-        .map_err(|e| e.to_string())?;
+    let resolver = call0(env, &activity, "getContentResolver", "()Landroid/content/ContentResolver;").ok_or("no content resolver")?;
+    if resolver.is_null() {
+        return Err("no content resolver".to_string());
+    }
     let uri_obj = parse_uri(env, uri)?;
-    let stream = env
-        .call_method(&resolver, "openInputStream", "(Landroid/net/Uri;)Ljava/io/InputStream;", &[jni::objects::JValue::Object(&uri_obj)])
-        .map_err(|e| e.to_string())?
-        .l()
-        .map_err(|e| e.to_string())?;
+    let stream = match env.call_method(&resolver, "openInputStream", "(Landroid/net/Uri;)Ljava/io/InputStream;", &[jni::objects::JValue::Object(&uri_obj)]) {
+        Ok(v) => match v.l() {
+            Ok(o) => o,
+            Err(_) => {
+                clear_exception(env);
+                return Err(format!("can't open {uri}"));
+            }
+        },
+        Err(_) => {
+            clear_exception(env);
+            return Err(format!("can't open {uri}"));
+        }
+    };
     if stream.is_null() {
         return Err(format!("can't open {uri}"));
     }
     let mut file = std::fs::File::create(dest).map_err(|e| format!("{uri}: {e}"))?;
-    let buf = env.new_byte_array(CHUNK as i32).map_err(|e| e.to_string())?;
+    let buf = match env.new_byte_array(CHUNK as i32) {
+        Ok(b) => b,
+        Err(_) => {
+            clear_exception(env);
+            return Err(format!("{uri}: out of memory"));
+        }
+    };
     let mut total = 0u64;
     loop {
         let read = env.call_method(&stream, "read", "([B)I", &[jni::objects::JValue::Object(&buf)]).ok().and_then(|v| v.i().ok()).unwrap_or(0);

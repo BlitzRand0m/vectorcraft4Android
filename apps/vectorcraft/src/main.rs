@@ -555,6 +555,8 @@ mod tests;
 #[allow(unsafe_code, improper_ctypes_definitions)]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    // 0. The Java VM and Activity for the file picker's JNI calls (`crate::saf`).
+    saf::init(&app);
     // 1. Force Fullscreen window flags on NativeActivity so notification bar does not overlap
     app.set_window_flags(
         winit::platform::android::activity::WindowManagerFlags::FULLSCREEN
