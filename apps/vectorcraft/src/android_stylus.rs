@@ -912,7 +912,7 @@ fn show_keyboard_modal(ctx: &egui::Context, blocked: bool) {
         let (mut done, mut cancel) = (false, false);
         let empty = s.modal_name.trim().is_empty() && s.modal_value.trim().is_empty();
         egui::Window::new(title)
-            .id(egui::Id::new("stylus_keyboard"))
+            .id(egui::Id::unique("stylus_keyboard"))
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
@@ -983,7 +983,7 @@ fn show_drawer(ctx: &egui::Context, blocked: bool) {
     });
     let mut actions = DrawerActions::default();
     egui::Window::new(t("Custom Binds"))
-        .id(egui::Id::new("stylus_drawer"))
+        .id(egui::Id::unique("stylus_drawer"))
         .title_bar(false)
         .resizable(false)
         .collapsible(false)
@@ -1060,7 +1060,7 @@ fn show_handle(ctx: &egui::Context, blocked: bool) {
         (handle_fraction(&s), s.drawer_open)
     });
     let corner = egui::pos2(screen.right() - HANDLE_W, top + fraction * span - HANDLE_H * 0.5);
-    egui::Area::new(egui::Id::new("stylus_handle")).order(egui::Order::Foreground).fixed_pos(corner).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("stylus_handle")).order(egui::Order::Foreground).fixed_pos(corner).show(ctx, |ui| {
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(HANDLE_W, HANDLE_H), egui::Sense::click_and_drag());
         paint_handle(ui, rect, &resp, open, blocked);
         handle_press(ui, &resp, top, span, blocked);

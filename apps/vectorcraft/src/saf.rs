@@ -266,8 +266,10 @@ fn ask_storage_permissions(force: bool) {
             .call_method(&activity, "getPackageName", "()Ljava/lang/String;", &[])
             .ok()
             .and_then(|v| v.l().ok())
-            .and_then(|obj| env.get_string(&jni::objects::JString::from(obj)).ok())
-            .map(|s| s.to_string_lossy().into_owned())
+            .and_then(|obj| {
+                let name = jni::objects::JString::from(obj);
+                env.get_string(&name).ok().map(|s| s.to_string_lossy().into_owned())
+            })
             .unwrap_or_default();
         let mut started = false;
         if let Ok(action) = env.new_string("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION") {
