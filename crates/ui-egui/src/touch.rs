@@ -69,6 +69,13 @@ pub(crate) fn pointer_is_finger() -> bool {
     SOURCE.with(Cell::get) == Source::Finger
 }
 
+/// A finger is blocked from the canvas's tools and objects (Preferences › General › Block finger
+/// for tools and objects): with it on, a finger's press selects no tool and moves no object,
+/// anchor, handle or artboard; a pen, the mouse and the two-finger gestures work as before.
+pub(crate) fn finger_blocked(prefs: &vectorcraft_engine::Prefs) -> bool {
+    prefs.block_finger && pointer_is_finger()
+}
+
 /// A palm a shell reads itself rests on the screen (`false`: it lifted): the canvas's contacts
 /// know nothing of it, so it lets no tool press begin ([`palm_reporting`]) and spoils the taps in
 /// progress; a stroke the pen makes goes on untouched.
@@ -204,6 +211,8 @@ struct Finger {
     id: TouchId,
     at: Pos2,
     since: f64,
+    /// A finger that moved off its spot: no tap.
+    moved: bool,
 }
 
 /// The fingers down and how the gesture they make has gone so far.
@@ -220,10 +229,13 @@ pub(crate) struct Taps {
     start: f64,
     /// The widest gap between two fingers of the gesture as they landed.
     spread: f32,
-    /// A finger moved or spread too far, or stayed too long: not a tap.
+    /// A finger lifted off its spot or was cancelled: not a tap.
     spoilt: bool,
-    /// When the last tap of the history gestures ran, in seconds.
-    last_tap: Option<f64>,
+    /// Two fingers that spread apart or pinched together: not a tap.
+    spread_spoilt: Option<(TouchId, TouchId)>,
+    /// The fingers of the last tap and when it ran, in seconds: a tap of the same fingers sooner
+    /// is their bounce, not another gesture.
+    last_tap: Option<(usize, f64)>,
     /// A shell reported a palm resting on the screen ([`report_palm`]): the canvas's contacts know
     /// nothing of it, and no tool press may begin under it either.
     shell_palm: bool,
@@ -234,28 +246,19 @@ impl Taps {
     /// contact is the writing hand's ([`is_palm`]).
     ///
     /// A palm is no finger of the gesture: it is kept apart from the fingers down, so a resting
-    /// palm neither makes a tap nor spoils one of two fingers tapping beside it.
+    /// palm neither makes a tap nor spoils one of two fingers tapping beside it. A contact first
+    /// taken for a finger and only then measured a palm is rolled back as if it never landed.
     pub(crate) fn feed(&mut self, id: TouchId, phase: TouchPhase, pos: Pos2, now: f64, palm: bool) -> Option<Touch> {
+        // A contact the canvas took for a finger, now measured a palm (the platform reported its
+        // patch after its start): its finger's part is rolled back, as if it had never landed.
+        if palm && !self.palms.iter().any(|f| f.id == id) {
+            return self.palm_posed(id, phase, pos, now);
+        }
         // A contact already known as a palm's, or one landing all but on a contact of its hand
         // (the side of a hand rests on the screen beside the palm), is the hand's too: no two
         // fingers of a deliberate 2- or 3-finger tap land this close together.
-        let hand = self.palms.iter().any(|f| f.id == id)
-            || (phase == TouchPhase::Start
-                && (palm || self.palms.iter().any(|f| f.at.distance(pos) <= HAND_SLOP && now - f.since <= HAND_TIME)));
-        if hand {
-            return match phase {
-                TouchPhase::Start => {
-                    if !self.palms.iter().any(|f| f.id == id) {
-                        self.palms.push(Finger { id, at: pos, since: now });
-                    }
-                    Some(Touch::Palm)
-                }
-                TouchPhase::End | TouchPhase::Cancel => {
-                    self.palms.retain(|f| f.id != id);
-                    None
-                }
-                TouchPhase::Move => None,
-            };
+        if self.is_hand(id, phase, pos, now) {
+            return self.hand_feed(id, phase, pos, now);
         }
         match phase {
             TouchPhase::Start => {
@@ -266,50 +269,138 @@ impl Taps {
                     self.start = now;
                 }
                 if !self.down.iter().any(|f| f.id == id) {
-                    self.down.push(Finger { id, at: pos, since: now });
+                    self.down.push(Finger { id, at: pos, since: now, moved: false });
                 }
                 self.most = self.most.max(self.down.len());
-                self.spread = self.widest(id, pos);
+                self.spread = self.widest_pair(id, pos).0;
                 (self.down.len() >= 2).then_some(Touch::Fingers)
             }
-            TouchPhase::Move => {
-                if let Some(f) = self.down.iter().find(|f| f.id == id).copied() {
-                    // A finger lifted off its spot, or two of them spreading apart or pinching
-                    // together, is a pinch or a pan and not a tap.
-                    let moved = f.at.distance(pos) > TAP_SLOP;
-                    let spread = self.down.len() >= 2 && (self.widest(id, pos) - self.spread).abs() > TAP_SLOP;
-                    self.spoilt |= moved || spread;
-                }
-                None
-            }
-            TouchPhase::End | TouchPhase::Cancel => {
-                let known = self.down.len();
-                self.down.retain(|f| f.id != id);
-                if self.down.len() == known {
-                    return None;
-                }
-                self.spoilt |= phase == TouchPhase::Cancel || now - self.start > TAP_TIME;
-                if !self.down.is_empty() || self.spoilt || self.most < 2 {
-                    return None;
-                }
-                // A tap coming on the heels of the last one is a bounce, not another gesture.
-                if self.last_tap.is_some_and(|last| now - last < TAP_COOLDOWN) {
-                    return None;
-                }
-                self.last_tap = Some(now);
-                Some(Touch::Tap(self.most))
-            }
+            TouchPhase::Move => self.finger_moved(id, pos),
+            TouchPhase::End | TouchPhase::Cancel => self.lifted(id, phase, now),
         }
     }
 
+    /// A contact first taken for a finger and only now measured a palm: its finger's part is
+    /// rolled back, as if it had never landed.
+    fn palm_posed(&mut self, id: TouchId, phase: TouchPhase, pos: Pos2, now: f64) -> Option<Touch> {
+        let was_finger = self.roll_back_finger(id);
+        if matches!(phase, TouchPhase::End | TouchPhase::Cancel) || (phase != TouchPhase::Start && !was_finger) {
+            return None;
+        }
+        self.palms.push(Finger { id, at: pos, since: now, moved: false });
+        Some(Touch::Palm)
+    }
+
+    /// Whether this contact is one of the writing hand's: a palm down already, or one landing all
+    /// but on a contact of its hand.
+    fn is_hand(&self, id: TouchId, phase: TouchPhase, pos: Pos2, now: f64) -> bool {
+        self.palms.iter().any(|f| f.id == id)
+            || (phase == TouchPhase::Start
+                && self.palms.iter().any(|f| f.at.distance(pos) <= HAND_SLOP && now - f.since <= HAND_TIME))
+    }
+
+    /// A contact of the writing hand's: it is kept in `palms`, never in the fingers down.
+    fn hand_feed(&mut self, id: TouchId, phase: TouchPhase, pos: Pos2, now: f64) -> Option<Touch> {
+        match phase {
+            TouchPhase::Start => {
+                self.roll_back_finger(id);
+                if !self.palms.iter().any(|f| f.id == id) {
+                    self.palms.push(Finger { id, at: pos, since: now, moved: false });
+                }
+                Some(Touch::Palm)
+            }
+            TouchPhase::End | TouchPhase::Cancel => {
+                self.palms.retain(|f| f.id != id);
+                None
+            }
+            TouchPhase::Move => None,
+        }
+    }
+
+    /// A finger moved: off its spot, or with the others spread apart, it makes the gesture no tap.
+    fn finger_moved(&mut self, id: TouchId, pos: Pos2) -> Option<Touch> {
+        let Some(i) = self.down.iter().position(|f| f.id == id) else { return None };
+        let moved = self.down.get(i).is_some_and(|f| f.at.distance(pos) > TAP_SLOP);
+        if let Some(f) = self.down.get_mut(i) {
+            f.moved |= moved;
+        }
+        if self.down.len() >= 2 {
+            let (widest, pair) = self.widest_pair(id, pos);
+            if (widest - self.spread).abs() > TAP_SLOP && self.spread_spoilt.is_none() {
+                self.spread_spoilt = Some(pair);
+            }
+        }
+        None
+    }
+
+    /// A finger lifted (or was cancelled): a tap of two or more fingers runs once the last one
+    /// lifts.
+    fn lifted(&mut self, id: TouchId, phase: TouchPhase, now: f64) -> Option<Touch> {
+        let known = self.down.len();
+        let lifted = self.down.iter().find(|f| f.id == id).copied();
+        self.down.retain(|f| f.id != id);
+        if self.down.len() == known {
+            return None;
+        }
+        self.spoilt |= phase == TouchPhase::Cancel || now - self.start > TAP_TIME || lifted.is_some_and(|f| f.moved);
+        if !self.down.is_empty() || self.spoilt || self.spread_spoilt.is_some() || self.most < 2 {
+            return None;
+        }
+        // A tap of the same fingers coming on the heels of the last one is a bounce, not another
+        // gesture; three fingers after two are the redo after the undo.
+        if self.last_tap.is_some_and(|(fingers, last)| fingers == self.most && now - last < TAP_COOLDOWN) {
+            return None;
+        }
+        self.last_tap = Some((self.most, now));
+        Some(Touch::Tap(self.most))
+    }
+
+    /// Roll back the finger `id` from the gesture, as if it had never landed: returns whether it
+    /// was one of its fingers.
+    fn roll_back_finger(&mut self, id: TouchId) -> bool {
+        let Some(i) = self.down.iter().position(|f| f.id == id) else { return false };
+        self.down.remove(i);
+        self.most = self.most.saturating_sub(1).max(self.down.len());
+        if self.spread_spoilt.is_some_and(|(a, b)| a == id || b == id) {
+            self.spread_spoilt = None;
+        }
+        if self.down.is_empty() {
+            self.most = 0;
+            self.start = 0.0;
+            self.spread = 0.0;
+            self.spoilt = false;
+            self.spread_spoilt = None;
+        } else {
+            self.start = self.down.iter().map(|f| f.since).fold(f64::MAX, f64::min);
+            self.spread = self.widest_down();
+        }
+        true
+    }
+
     /// The widest gap between two of the fingers down, with `id` at `pos` and the others where
-    /// they landed.
-    fn widest(&self, id: TouchId, pos: Pos2) -> f32 {
+    /// they landed, and the two fingers it lies between.
+    fn widest_pair(&self, id: TouchId, pos: Pos2) -> (f32, (TouchId, TouchId)) {
         let at = |f: &Finger| if f.id == id { pos } else { f.at };
+        let mut widest: f32 = 0.0;
+        let mut pair = (id, id);
+        for (i, a) in self.down.iter().enumerate() {
+            for b in self.down.iter().skip(i + 1) {
+                let d = at(a).distance(at(b));
+                if d > widest {
+                    widest = d;
+                    pair = (a.id, b.id);
+                }
+            }
+        }
+        (widest, pair)
+    }
+
+    /// The widest gap between two of the fingers down, where they landed.
+    fn widest_down(&self) -> f32 {
         let mut widest: f32 = 0.0;
         for (i, a) in self.down.iter().enumerate() {
             for b in self.down.iter().skip(i + 1) {
-                widest = widest.max(at(a).distance(at(b)));
+                widest = widest.max(a.at.distance(b.at));
             }
         }
         widest
@@ -421,6 +512,41 @@ mod tests {
         assert_eq!(tap(&mut t, 0.0), Some(Touch::Tap(2)));
         assert_eq!(tap(&mut t, 0.1), None, "too soon: a bounce");
         assert_eq!(tap(&mut t, 1.0), Some(Touch::Tap(2)), "later: a new tap");
+    }
+
+    /// Three fingers right after two redo at once; a quick repeat of the same tap is still a bounce.
+    #[test]
+    fn a_three_finger_tap_follows_a_two_finger_tap() {
+        let p = Pos2::new(100.0, 100.0);
+        let mut t = Taps::default();
+        let tap = |t: &mut Taps, fingers: u64, at: f64| {
+            for n in 0..fingers {
+                t.feed(id(n), TouchPhase::Start, p + egui::vec2(n as f32 * 60.0, 0.0), at, false);
+            }
+            (0..fingers).filter_map(|n| t.feed(id(n), TouchPhase::End, p, at + 0.1, false)).last()
+        };
+        assert_eq!(tap(&mut t, 2, 0.0), Some(Touch::Tap(2)));
+        assert_eq!(tap(&mut t, 2, 0.2), None, "two fingers again too soon: a bounce");
+        assert_eq!(tap(&mut t, 3, 0.3), Some(Touch::Tap(3)), "three after two: redo");
+        assert_eq!(tap(&mut t, 3, 0.5), None, "three fingers again too soon: a bounce");
+    }
+
+    /// A palm measured only after its start is rolled back: it counts for no finger, and one finger
+    /// tapping beside it makes no tap.
+    #[test]
+    fn a_palm_seen_as_a_finger_first_is_rolled_back() {
+        let p = Pos2::new(100.0, 100.0);
+        let mut t = Taps::default();
+        assert_eq!(t.feed(id(1), TouchPhase::Start, p, 0.0, false), None);
+        assert_eq!(t.feed(id(1), TouchPhase::Move, p + egui::vec2(2.0, 0.0), 0.01, true), Some(Touch::Palm), "rolled back as a palm");
+        assert_eq!(t.feed(id(2), TouchPhase::Start, p + egui::vec2(80.0, 0.0), 0.02, false), None, "one finger beside a palm");
+        assert_eq!(t.feed(id(2), TouchPhase::End, p, 0.2, false), None, "one finger makes no tap");
+        assert_eq!(t.feed(id(1), TouchPhase::End, p, 0.25, false), None, "a palm makes no tap");
+        // Two fingers tapping beside the palm still undo.
+        assert_eq!(t.feed(id(3), TouchPhase::Start, p + egui::vec2(80.0, 0.0), 1.0, false), None);
+        assert_eq!(t.feed(id(4), TouchPhase::Start, p + egui::vec2(140.0, 0.0), 1.01, false), Some(Touch::Fingers));
+        t.feed(id(3), TouchPhase::End, p, 1.1, false);
+        assert_eq!(t.feed(id(4), TouchPhase::End, p, 1.11, false), Some(Touch::Tap(2)));
     }
 
     /// Palm rejection: a contact the platform measured palm-sized, or one landing on another of its

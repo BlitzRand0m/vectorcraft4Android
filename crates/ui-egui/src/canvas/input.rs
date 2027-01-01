@@ -102,7 +102,8 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
         app.ui.flyout = None;
         // The artboard's name sits above its corner. A press there renames on a double-click
         // and does not start a tool gesture (a fitted artboard, a new one, Artboard Options).
-        if let Some(i) = artboard_name_at(app, ui, &xf, p) {
+        let finger_blocked = crate::touch::finger_blocked(&app.session.prefs);
+        if !finger_blocked && let Some(i) = artboard_name_at(app, ui, &xf, p) {
             let press_shift = ui
                 .input(|inp| {
                     inp.events.iter().rev().find_map(|event| match event {
@@ -281,10 +282,13 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     } else if rotate_mode {
         let c = rect.center();
         Drag::RotateView { start_angle: (p.y - c.y).atan2(p.x - c.x) as f64, start_rot: v.rotation, snaps: !space }
-    } else if crate::touch::pointer_is_finger() && !draws_with_finger(app.session.tool_id()) {
+    } else if crate::touch::pointer_is_finger()
+        && (crate::touch::finger_blocked(&app.session.prefs) || !draws_with_finger(app.session.tool_id()))
+    {
         // A finger moves no object, anchor, handle or artboard, and transforms nothing: those
         // take the pen (a stylus), or a mouse on a platform that tells neither. With a tool that
-        // would move what the canvas holds, the finger pans the view instead.
+        // would move what the canvas holds, the finger pans the view instead; with Block finger
+        // for tools and objects on, it pans the view whatever the tool.
         Drag::Pan { start: p, center: v.center, middle: false }
     } else {
         // Cmd with another tool drags with the selection tool used last (the session lends it).
@@ -599,6 +603,9 @@ fn drag_released(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, d: Drag, p: Po
 
 /// A double-click at `p`: an artboard's name edits, else the tool gets it.
 fn double_click(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
+    if crate::touch::finger_blocked(&app.session.prefs) {
+        return;
+    }
     let Pointing { m, space, xf, view, .. } = *f;
     if let Some(i) = artboard_name_at(app, ui, &xf, p) {
         begin_artboard_name_edit(ui, app, i);

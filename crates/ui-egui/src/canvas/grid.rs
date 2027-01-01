@@ -184,7 +184,7 @@ pub(super) fn ruler_input(app: &mut VectorcraftApp, ui: &Ui, full: egui::Rect, c
     // A finger (touch) drags no guide out of a ruler and moves no ruler: the pen (a stylus), or a
     // mouse where the platform tells neither, does ([`crate::touch`]). The rulers' menus stay
     // reachable by finger as every panel's are.
-    let finger = crate::touch::pointer_is_finger();
+    let finger = crate::touch::pointer_is_finger() || crate::touch::finger_blocked(&app.session.prefs);
     // Right-click on a ruler or the origin box: the document units, to swap between them as
     // Preferences ▸ Units ▸ General does ([`crate::menus::ruler_menu_body`]).
     let mut unit_clicked = None;
