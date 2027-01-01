@@ -277,13 +277,13 @@ fn body(app: &mut VectorcraftApp, ui: &mut Ui, cols: usize, floating: Option<egu
                         }
                     } else if resp.clicked() && held == Some(resp.id) {
                         // Releasing the long press that opened the flyout leaves it open.
-                    } else if resp.clicked() && alt && slot.len() > 1 && !crate::touch::finger_blocked(&app.session.prefs) {
+                    } else if resp.clicked() && alt && slot.len() > 1 {
                         let idx = slot.iter().position(|x| *x == shown.id).unwrap_or(0);
                         app.select_tool(slot[(idx + 1) % slot.len()]);
-                    } else if resp.double_clicked() && !crate::touch::finger_blocked(&app.session.prefs) {
+                    } else if resp.double_clicked() {
                         app.select_tool(shown.id);
                         app.run("tool.options", json!({ "tool": shown.id })).ok();
-                    } else if resp.clicked() && !crate::touch::finger_blocked(&app.session.prefs) {
+                    } else if resp.clicked() {
                         app.select_tool(shown.id);
                     }
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), is_active, tip(shown)));
@@ -872,9 +872,7 @@ fn flyout(app: &mut VectorcraftApp, ctx: &egui::Context) {
         return;
     }
     if let Some(id) = input.chosen {
-        if !crate::touch::finger_blocked(&app.session.prefs) {
-            app.select_tool(id);
-        }
+        app.select_tool(id);
     } else if resp.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.interact_pos().is_some_and(|p| anchor.contains(p))) {
         // A click on the flyout's own tool button (the right-click that opened it, or the end of a
         // long press) leaves it to that button.
@@ -949,7 +947,7 @@ fn floating_strips(app: &mut VectorcraftApp, ctx: &egui::Context, toolbar: Optio
     if let Some(k) = closed.filter(|k| *k < strips.len()) {
         strips.remove(k);
     }
-    if let Some(id) = chosen && !crate::touch::finger_blocked(&app.session.prefs) {
+    if let Some(id) = chosen {
         app.select_tool(id);
     }
 }

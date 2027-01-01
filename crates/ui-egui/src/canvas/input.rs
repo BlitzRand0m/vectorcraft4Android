@@ -277,13 +277,11 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     let zoom_mode = if space { m.command } else { tool == "zoom" };
     let rotate_mode = if space { m.shift && !m.command } else { tool == "rotateView" };
     let pan_mode = if space { !m.command && !m.shift } else { tool == "hand" };
-    let d = if crate::touch::finger_blocked(&app.session.prefs) {
-        // Block finger for tools and objects: a finger presses nothing on the canvas — it selects
-        // no tool, moves no object, anchor, handle or artboard, draws nothing and starts no pan or
-        // zoom of the view; the pen (a stylus), the mouse and the two-finger gestures still work.
-        Drag::Gesture
-    } else if crate::touch::finger_navigates_only() {
-        // A finger once a pen has been seen: it navigates the view, it presses no tool.
+    let d = if crate::touch::pointer_is_finger() {
+        // One finger on the canvas does nothing: it selects no tool, moves no object, anchor,
+        // handle or artboard, draws nothing and starts no pan or zoom of the view. The two-finger
+        // gestures — pinch, a two-finger tap's undo and a three-finger tap's redo — still work, and
+        // a pen or the mouse drives the tool its chosen tool names.
         Drag::Gesture
     } else if zoom_mode {
         if animated_zoom(&app.session.prefs) { Drag::ZoomScrub { start: p, held: 0.0, moved: false } } else { Drag::ZoomBox { start: p } }
@@ -292,12 +290,6 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     } else if rotate_mode {
         let c = rect.center();
         Drag::RotateView { start_angle: (p.y - c.y).atan2(p.x - c.x) as f64, start_rot: v.rotation, snaps: !space }
-    } else if crate::touch::pointer_is_finger() && !draws_with_finger(app.session.tool_id()) {
-        // A finger moves no object, anchor, handle or artboard, and transforms nothing: those
-        // take the pen (a stylus), or a mouse on a platform that tells neither. With a tool that
-        // would move what the canvas holds, the finger pans the view instead (Block finger for
-        // tools and objects on: it presses nothing at all, above).
-        Drag::Pan { start: p, center: v.center, middle: false }
     } else {
         // Cmd with another tool drags with the selection tool used last (the session lends it).
         let ev = PointerEvent {
@@ -332,38 +324,6 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
             dd.insert_temp(zoom_space_free_id(), !space);
         }
     });
-}
-
-/// The tools whose press makes new art with a stroke, where a finger still reaches the tool: it
-/// draws nothing that moves what the canvas already holds. Every other tool takes the pen for its
-/// press: a finger's press with it pans the view ([`begin_drag`]).
-fn draws_with_finger(tool: &str) -> bool {
-    matches!(
-        tool,
-        "pencil"
-            | "paintbrush"
-            | "blobBrush"
-            | "pen"
-            | "curvature"
-            | "eraser"
-            | "pathEraser"
-            | "rectangle"
-            | "roundedRectangle"
-            | "ellipse"
-            | "polygon"
-            | "star"
-            | "lineSegment"
-            | "arc"
-            | "spiral"
-            | "lasso"
-            | "magicWand"
-            | "eyedropper"
-            | "type"
-            | "areaType"
-            | "typeOnPath"
-            | "scissors"
-            | "knife"
-    )
 }
 
 /// A gesture held at `p`: the view follows, or the tool gets drag events.

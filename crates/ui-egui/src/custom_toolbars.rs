@@ -437,15 +437,11 @@ pub(crate) fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
     for a in actions {
         match a {
             Action::Select(id) => {
-                if !crate::touch::finger_blocked(&app.session.prefs) {
-                    app.select_tool(id);
-                }
+                app.select_tool(id);
             }
             Action::Options(id) => {
-                if !crate::touch::finger_blocked(&app.session.prefs) {
-                    app.select_tool(id);
-                    app.run("tool.options", json!({ "tool": id })).ok();
-                }
+                app.select_tool(id);
+                app.run("tool.options", json!({ "tool": id })).ok();
             }
             // A group that floats already (one strip per group) is raised instead, as the Tools
             // panel's buttons do.

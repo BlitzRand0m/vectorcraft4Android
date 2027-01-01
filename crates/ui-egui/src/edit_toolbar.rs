@@ -585,10 +585,8 @@ pub(crate) fn drawer(app: &mut VectorcraftApp, ctx: &egui::Context) {
         app.ui.status = e;
     }
     if let Some(id) = picked {
-        if !crate::touch::finger_blocked(&app.session.prefs) {
-            app.select_tool(id);
-            app.ui.tools_drawer = false;
-        }
+        app.select_tool(id);
+        app.ui.tools_drawer = false;
     } else if resp.response.clicked_elsewhere() && !pointer.is_some_and(|p| bar.contains(p)) && !egui::Popup::is_id_open(ctx, menu_id()) {
         // A click in the toolbar (picking a tool, or the ••• button that toggles the drawer) leaves
         // it open.
