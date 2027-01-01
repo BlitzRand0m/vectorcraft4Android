@@ -6225,6 +6225,9 @@ breakText	Glyphs	Глифы
 	New Bind	Новая привязка
 	Edit Bind	Изменить привязку
 	Delete Bind	Удалить привязку
+	No Binds	Нет привязок
+	Value	Значение
+	Space	Пробел
 # Android file browser (`host_services::render_android_browser`).
 	Open File (Android)	Открыть файл (Android)
 	Import Files (Android)	Импорт файлов (Android)
