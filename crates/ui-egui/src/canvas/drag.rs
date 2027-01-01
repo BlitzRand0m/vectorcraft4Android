@@ -314,11 +314,6 @@ fn end_art_move(app: &mut VectorcraftApp, ctx: &egui::Context) {
 
 /// Send a pointer event to the active tool and act on UI requests (dialogs, tool switches).
 pub fn dispatch(app: &mut VectorcraftApp, ev: &PointerEvent, view: vectorcraft_engine::ViewInfo) {
-    // Block finger for tools and objects: a finger's press, move, drag and double-click reach no
-    // tool on the canvas (a pen's and a mouse's still do).
-    if crate::touch::finger_blocked(&app.session.prefs) {
-        return;
-    }
     let r = app.session.pointer(ev, view);
     // The artboard the Artboard tool makes active is the active one (the navigator's, the
     // Artboards panel's).

@@ -27,10 +27,6 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
     // before it landed is dropped. The pen's own press is never blocked by the hand it writes
     // with, and its stroke is no drag of the canvas's.
     let palm = palm_down(app, ui, view) && !crate::touch::is_pen();
-    // Block finger for tools and objects: a finger's press on the canvas starts nothing at all —
-    // no tool press, no artboard rename and no pan of the view; the pen, the mouse and the
-    // two-finger gestures (pinch, pan, the taps) still work.
-    let finger_blocked = crate::touch::finger_blocked(&app.session.prefs);
     // Pressed and held still, a pen or a finger opens the context menu (egui's long touch): the
     // tool's press is dropped, as a right-click presses nothing.
     if resp.long_touched() {
@@ -98,7 +94,6 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
         && resp.hovered()
         && !middle_pan
         && !palm
-        && !finger_blocked
         && !crate::touch::finger_navigates_only()
         && drag != Some(Drag::Gesture)
         && let Some(p) = at
@@ -277,13 +272,7 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     let zoom_mode = if space { m.command } else { tool == "zoom" };
     let rotate_mode = if space { m.shift && !m.command } else { tool == "rotateView" };
     let pan_mode = if space { !m.command && !m.shift } else { tool == "hand" };
-    let d = if crate::touch::pointer_is_finger() {
-        // One finger on the canvas does nothing: it selects no tool, moves no object, anchor,
-        // handle or artboard, draws nothing and starts no pan or zoom of the view. The two-finger
-        // gestures — pinch, a two-finger tap's undo and a three-finger tap's redo — still work, and
-        // a pen or the mouse drives the tool its chosen tool names.
-        Drag::Gesture
-    } else if zoom_mode {
+    let d = if zoom_mode {
         if animated_zoom(&app.session.prefs) { Drag::ZoomScrub { start: p, held: 0.0, moved: false } } else { Drag::ZoomBox { start: p } }
     } else if pan_mode {
         Drag::Pan { start: p, center: v.center, middle: false }
@@ -571,9 +560,6 @@ fn drag_released(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, d: Drag, p: Po
 
 /// A double-click at `p`: an artboard's name edits, else the tool gets it.
 fn double_click(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
-    if crate::touch::finger_blocked(&app.session.prefs) {
-        return;
-    }
     let Pointing { m, space, xf, view, .. } = *f;
     if let Some(i) = artboard_name_at(app, ui, &xf, p) {
         begin_artboard_name_edit(ui, app, i);

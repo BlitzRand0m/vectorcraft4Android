@@ -80,21 +80,8 @@ pub fn is_mouse() -> bool {
     SOURCE.with(Cell::get) == Source::Mouse
 }
 
-/// The pointer's presses come from a finger: they navigate and move nothing on the canvas.
-pub(crate) fn pointer_is_finger() -> bool {
-    is_touch()
-}
-
-/// A finger is blocked from the canvas's tools and objects (Preferences › General › Block finger
-/// for tools and objects): with it on, a finger's press selects no tool, starts no pan of the view
-/// and moves no object, anchor, handle or artboard; a pen, the mouse and the two-finger gestures
-/// work as before.
-pub(crate) fn finger_blocked(prefs: &vectorcraft_engine::Prefs) -> bool {
-    prefs.block_finger && is_touch()
-}
-
-/// A finger is blocked (`block`) while it drives the pointer ([`finger_blocked`], for callers
-/// that hold the setting and not the preferences).
+/// A finger is blocked (`block`) while it drives the pointer (for callers that hold the setting
+/// and not the preferences).
 pub fn finger_blocked_with(block: bool) -> bool {
     block && is_touch()
 }
