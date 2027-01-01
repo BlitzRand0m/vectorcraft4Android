@@ -281,20 +281,24 @@ pub fn show(app: &mut VectorcraftApp, ui: &mut Ui) {
         let overflows = view.h * list.len() as f32 > list_h;
         let bar =
             if overflows { egui::scroll_area::ScrollBarVisibility::AlwaysVisible } else { egui::scroll_area::ScrollBarVisibility::AlwaysHidden };
-        egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).scroll_bar_visibility(bar).show_rows(
-            ui,
-            view.h,
-            list.len(),
-            |ui, range| {
-                if let Some(i) = revealed.filter(|i| !range.contains(i)) {
-                    let top = ui.max_rect().top() + (i as f32 - range.start as f32) * view.h;
-                    ui.scroll_to_rect(egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top), vec2(ui.max_rect().width(), view.h)), None);
-                }
-                for r in list.get(range).unwrap_or_default() {
-                    row(ui, &view, r, &mut out);
-                }
-            },
-        )
+        egui::Frame::NONE.fill(t.well).corner_radius(egui::CornerRadius::same(2)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).scroll_bar_visibility(bar).show_rows(
+                ui,
+                view.h,
+                list.len(),
+                |ui, range| {
+                    if let Some(i) = revealed.filter(|i| !range.contains(i)) {
+                        let top = ui.max_rect().top() + (i as f32 - range.start as f32) * view.h;
+                        ui.scroll_to_rect(egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top), vec2(ui.max_rect().width(), view.h)), None);
+                    }
+                    for r in list.get(range).unwrap_or_default() {
+                        row(ui, &view, r, &mut out);
+                    }
+                },
+            )
+        })
+        .inner
     });
     let list_rect = scrolled.inner.inner_rect;
     resolve_click(ui, &view, &list, &mut out);

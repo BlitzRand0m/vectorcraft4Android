@@ -912,7 +912,9 @@ pub(super) fn bleed(ui: &mut egui::Ui, d: &mut Dialog, unit: vectorcraft_doc::Un
         ui.spacing_mut().item_spacing.x = 6.0;
         for (i, side) in ["Top", "Bottom", "Left", "Right"].into_iter().enumerate() {
             ui.vertical(|ui| {
-                let label = ui.label(egui::RichText::new(tl!(side)).size(11.0).color(t.text_dim));
+                let label = ui.add(
+                    egui::Label::new(egui::RichText::new(tl!(side)).size(11.0).color(t.text_dim)).wrap_mode(egui::TextWrapMode::Extend),
+                );
                 let v = ui.label_inputs_by(label.id, |ui| crate::widgets::num_field(ui, ("bleed", i), Some(b[i]), unit, width));
                 if let Some(v) = v {
                     changed = Some((i, v.clamp(0.0, vectorcraft_doc::setup::MAX_BLEED)));
@@ -942,10 +944,10 @@ pub(super) fn bleed(ui: &mut egui::Ui, d: &mut Dialog, unit: vectorcraft_doc::Un
     }
 }
 
-/// A small grey caption above a field (New Document's details column).
+/// A small grey caption above a field (New Document's details column), always on one line.
 pub(super) fn caption(ui: &mut egui::Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(egui::RichText::new(tl!(text)).size(11.0).color(t.text_dim));
+    ui.add(egui::Label::new(egui::RichText::new(tl!(text)).size(11.0).color(t.text_dim)).wrap_mode(egui::TextWrapMode::Extend));
 }
 
 #[cfg(test)]

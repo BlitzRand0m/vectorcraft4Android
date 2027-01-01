@@ -516,7 +516,7 @@ impl VectorcraftApp {
         }
         panels::library_panel::tidy(self);
         // The canvas and the panels: one docking layout. Tab hides the panels but not the canvas.
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.pasteboard)).show(ui, |ui| panel_docking::show(self, ui));
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.app_bar)).show(ui, |ui| panel_docking::show(self, ui));
         dialogs::show(self, &ctx);
         updates_ui::show(self, &ctx);
         export_progress::show(self, &ctx);

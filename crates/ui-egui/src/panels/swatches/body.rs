@@ -50,50 +50,56 @@ pub(super) fn body(app: &mut VectorcraftApp, ui: &mut Ui, salt: &'static str) {
     let is_sel = |name: &str| lit.contains(&name);
     let mut ev = TileEvents::default();
     widgets::list_box(ui, |ui| {
+        let t = crate::theme::Tokens::get(ui.ctx());
         let max_height = if view == View::LargeThumb { 200.0 } else { 150.0 };
-        let out = egui::ScrollArea::vertical().id_salt("swatch-scroll").max_height(max_height).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if view.is_list() {
-                for e in &items {
-                    let name = e.name();
-                    let (r, resp, chip) = list_row(ui, tile_id(salt, e), view, is_sel(name));
-                    if focus.as_deref() == Some(name) {
-                        ui.scroll_to_rect(r, Some(egui::Align::Center));
-                    }
-                    match e {
-                        Entry::Registration => draw_registration(ui, chip),
-                        Entry::Swatch { paint, global, spot, .. } => {
-                            swatch_tile(ui, chip, paint, false, false);
-                            pattern_thumb(app, ui, chip, paint);
-                            list_icons(ui, r, paint, *global, *spot);
-                        }
-                        Entry::Folder(_) => draw_folder(ui, chip),
-                    }
-                    list_row_name(ui, r, chip, crate::i18n::t_name("swatch", name));
-                    tile_input(ui, resp, e, &items, sel, true, &mut ev);
-                }
-            } else {
-                for (e, cell) in tile_grid(ui, &items, view, Entry::is_folder) {
-                    let resp = ui.interact(cell, tile_id(salt, e), Sense::click_and_drag());
-                    let name = e.name();
-                    if focus.as_deref() == Some(name) {
-                        ui.scroll_to_rect(cell, Some(egui::Align::Center));
-                    }
-                    match e {
-                        Entry::Registration => draw_registration(ui, cell),
-                        Entry::Swatch { paint, global, spot, .. } => {
-                            swatch_tile(ui, cell, paint, is_sel(name), resp.hovered());
-                            pattern_thumb(app, ui, cell.shrink(1.0), paint);
-                            if *global {
-                                global_mark(ui, cell, *spot);
+        let out = egui::Frame::NONE
+            .fill(t.well)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("swatch-scroll").max_height(max_height).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if view.is_list() {
+                        for e in &items {
+                            let name = e.name();
+                            let (r, resp, chip) = list_row(ui, tile_id(salt, e), view, is_sel(name));
+                            if focus.as_deref() == Some(name) {
+                                ui.scroll_to_rect(r, Some(egui::Align::Center));
                             }
+                            match e {
+                                Entry::Registration => draw_registration(ui, chip),
+                                Entry::Swatch { paint, global, spot, .. } => {
+                                    swatch_tile(ui, chip, paint, false, false);
+                                    pattern_thumb(app, ui, chip, paint);
+                                    list_icons(ui, r, paint, *global, *spot);
+                                }
+                                Entry::Folder(_) => draw_folder(ui, chip),
+                            }
+                            list_row_name(ui, r, chip, crate::i18n::t_name("swatch", name));
+                            tile_input(ui, resp, e, &items, sel, true, &mut ev);
                         }
-                        Entry::Folder(_) => folder_tile(ui, cell, is_sel(name)),
+                    } else {
+                        for (e, cell) in tile_grid(ui, &items, view, Entry::is_folder) {
+                            let resp = ui.interact(cell, tile_id(salt, e), Sense::click_and_drag());
+                            let name = e.name();
+                            if focus.as_deref() == Some(name) {
+                                ui.scroll_to_rect(cell, Some(egui::Align::Center));
+                            }
+                            match e {
+                                Entry::Registration => draw_registration(ui, cell),
+                                Entry::Swatch { paint, global, spot, .. } => {
+                                    swatch_tile(ui, cell, paint, is_sel(name), resp.hovered());
+                                    pattern_thumb(app, ui, cell.shrink(1.0), paint);
+                                    if *global {
+                                        global_mark(ui, cell, *spot);
+                                    }
+                                }
+                                Entry::Folder(_) => folder_tile(ui, cell, is_sel(name)),
+                            }
+                            tile_input(ui, resp, e, &items, sel, false, &mut ev);
+                        }
                     }
-                    tile_input(ui, resp, e, &items, sel, false, &mut ev);
-                }
-            }
-        });
+                })
+            })
+            .inner;
         let zone = ui.interact(out.inner_rect, ui.scope_id().with("swatch-drop"), Sense::hover());
         zone_input(ui, &zone, &mut ev);
     });

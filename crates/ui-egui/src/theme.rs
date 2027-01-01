@@ -37,24 +37,98 @@ impl Brightness {
     }
 }
 
-/// The interface palette: the only colours the interface is drawn with.
+/// The interface palettes: the only colours the interface is drawn with.
+///
+/// A — Native Illustrator Dark: panels, toolbar, menus, fields.
+/// B — Adobe Spectrum Dark: Home screen and New Document window.
 pub mod palette {
     use egui::Color32;
 
-    /// #303031: the base dark background of the app, panels, menu bar, fields and pressed toggles.
-    pub const BACKGROUND: u32 = 0x303031;
-    /// #686868: the Preferences and New Document windows, secondary surfaces, dividers, outlines.
-    pub const SURFACE: u32 = 0x686868;
-    /// #366cb3: primary buttons, selected outlines and the orientation icons.
-    pub const PRIMARY: u32 = 0x366cb3;
-    /// #518ecb: selected text, active tabs and hover/focus accents.
-    pub const ACCENT: u32 = 0x518ecb;
-    /// #51667c: the selected settings section and selected rows.
-    pub const SELECTED: u32 = 0x51667c;
-    /// #c8c7c7: light text, headings, icons, check marks and focus outlines.
-    pub const LIGHT: u32 = 0xc8c7c7;
+    /// Palette A — Native Illustrator Dark (panels, toolbar, menus, fields).
+    pub mod native {
+        /// #323232: outer app frame / deep background.
+        pub const FRAME: u32 = 0x323232;
+        /// #535353: dock panel background (Properties, Layers, Stroke, Appearance), left toolbar, control bar.
+        pub const PANEL: u32 = 0x535353;
+        /// #4A4A4A: active document tab and active panel header.
+        pub const TAB_ACTIVE: u32 = 0x4A4A4A;
+        /// #3E3E3E: inactive and collapsed tabs.
+        pub const TAB_INACTIVE: u32 = 0x3E3E3E;
+        /// #383838: scrolled wells (layer list, swatch grid, font list).
+        pub const WELL: u32 = 0x383838;
+        /// #282828: pasteboard around artboards.
+        pub const PASTEBOARD: u32 = 0x282828;
+        /// #2C2C2C: top dropdown menus and context menus.
+        pub const MENU: u32 = 0x2C2C2C;
+        /// #4D4D4D: 1px dividers between settings groups.
+        pub const DIVIDER: u32 = 0x4D4D4D;
+        /// #666666: 1px light top edge of buttons and panels.
+        pub const TOP_EDGE: u32 = 0x666666;
+        /// #474747: input field background.
+        pub const INPUT: u32 = 0x474747;
+        /// #5F5F5F: hover of buttons, checkboxes and icons.
+        pub const HOVER: u32 = 0x5F5F5F;
+        /// #303030: active/pressed button or selected tool.
+        pub const ACTIVE: u32 = 0x303030;
+        /// #5A5A5A: disabled button.
+        pub const DISABLED_BUTTON: u32 = 0x5A5A5A;
+        /// #757575: outline of buttons and fields; disabled text and icons.
+        pub const STROKE: u32 = 0x757575;
+        /// #424242: scrollbar track.
+        pub const SCROLL_TRACK: u32 = 0x424242;
+        /// #6E6E6E: scrollbar thumb.
+        pub const SCROLL_THUMB: u32 = 0x6E6E6E;
+        /// #858585: scrollbar thumb under the pointer.
+        pub const SCROLL_THUMB_HOVER: u32 = 0x858585;
+        /// #F4F4F4: primary text and active icons.
+        pub const TEXT: u32 = 0xF4F4F4;
+        /// #C7C7C7: field captions, inactive tabs, menu items.
+        pub const TEXT_DIM: u32 = 0xC7C7C7;
+        /// #C2C2C2: icons at rest.
+        pub const ICON: u32 = 0xC2C2C2;
+        /// #46A0F5: selection in the UI (active list row, chosen menu item).
+        pub const SELECT: u32 = 0x46A0F5;
+        /// #5B9BD3: primary default action button.
+        pub const PRIMARY: u32 = 0x5B9BD3;
+    }
 
-    /// The palette colour `hex` as an egui colour.
+    /// Palette B — Adobe Spectrum Dark (Home screen, New Document window).
+    pub mod spectrum {
+        /// #252525: page and window background.
+        pub const BACKGROUND: u32 = 0x252525;
+        /// #2C2C2C: first-level cards and containers.
+        pub const SURFACE_1: u32 = 0x2C2C2C;
+        /// #323232: second-level surfaces and floating panels.
+        pub const SURFACE_2: u32 = 0x323232;
+        /// #3E3E3E: background of inactive buttons and dividers.
+        pub const INACTIVE: u32 = 0x3E3E3E;
+        /// #4A4A4A: standard borders and frames.
+        pub const BORDER: u32 = 0x4A4A4A;
+        /// #5C5C5C: accent borders under the pointer and disabled background.
+        pub const BORDER_HOVER: u32 = 0x5C5C5C;
+        /// #6E6E6E: inactive icons and secondary dividers.
+        pub const ICON_DISABLED: u32 = 0x6E6E6E;
+        /// #909090: placeholders.
+        pub const PLACEHOLDER: u32 = 0x909090;
+        /// #B3B3B3: secondary text and captions.
+        pub const TEXT_SECONDARY: u32 = 0xB3B3B3;
+        /// #D5D5D5: primary readable text.
+        pub const TEXT: u32 = 0xD5D5D5;
+        /// #EFEFEF: headings and active icons.
+        pub const TEXT_HEADING: u32 = 0xEFEFEF;
+        /// #2A9AF4: main blue accent (checkboxes, active items, blue buttons).
+        pub const ACCENT: u32 = 0x2A9AF4;
+        /// #0D80D8: accent under the pointer.
+        pub const ACCENT_HOVER: u32 = 0x0D80D8;
+        /// #0265BB: accent pressed.
+        pub const ACCENT_ACTIVE: u32 = 0x0265BB;
+        /// #378EF0: focus ring.
+        pub const FOCUS: u32 = 0x378EF0;
+        /// #33AB84: success status.
+        pub const SUCCESS: u32 = 0x33AB84;
+    }
+
+    /// A palette colour (`0xRRGGBB`) as an egui colour.
     pub fn color(hex: u32) -> Color32 {
         Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
     }
@@ -90,11 +164,11 @@ impl Accent {
     }
     /// (accent, accent_strong) on dark panels and on light ones; the strong one fills buttons.
     fn colors(self, _dark: bool) -> (u32, u32) {
-        (palette::ACCENT, palette::PRIMARY)
+        (palette::native::SELECT, palette::native::PRIMARY)
     }
     /// The accent's colour under the pointer.
     fn hover(self, _dark: bool) -> u32 {
-        palette::ACCENT
+        palette::native::SELECT
     }
 }
 
@@ -128,11 +202,10 @@ pub struct Tokens {
     pub app_bar: Color32,
     pub panel: Color32,
     pub panel_darker: Color32,
-    /// Fill of floating windows (menus, tool tips):
-    /// the dark start screen and background of the palette.
+    /// Fill of floating windows (menus, tool tips): palette A's menu colour (#2C2C2C).
     pub window: Color32,
-    /// The palette's surface (#686868): the Preferences and New Document windows and the block of
-    /// quick-start presets on the Home screen.
+    /// Dialog window background and first-level container surfaces (palette B's #2C2C2C on the
+    /// Home screen and New Document window).
     pub surface: Color32,
     /// A panel inside a dialog window (the New Document presets' detail column).
     pub window_panel: Color32,
@@ -152,7 +225,7 @@ pub struct Tokens {
     pub tool_active: Color32,
     pub accent: Color32,
     pub accent_strong: Color32,
-    /// The accent under the pointer (the default theme's blue darkens: #1473E6 → #0D66D0).
+    /// The accent under the pointer (palette B darkens #2A9AF4 → #0D80D8).
     pub accent_hover: Color32,
     pub row_selected: Color32,
     pub pasteboard: Color32,
@@ -173,6 +246,28 @@ pub struct Tokens {
     pub text_strong: Color32,
     /// Panel tab strips, doc-tab bar, dock header.
     pub tab_strip: Color32,
+    /// Active document tab and active panel header.
+    pub tab_active: Color32,
+    /// Inactive and collapsed tabs.
+    pub tab_inactive: Color32,
+    /// Scrolled wells (layer list, swatch grid, font list).
+    pub well: Color32,
+    /// Light 1px top edge of buttons and panels.
+    pub top_edge: Color32,
+    /// Disabled button fill.
+    pub disabled_button: Color32,
+    /// Scrollbar track.
+    pub scroll_track: Color32,
+    /// Scrollbar thumb.
+    pub scroll_thumb: Color32,
+    /// Scrollbar thumb under the pointer.
+    pub scroll_thumb_hover: Color32,
+    /// Dropdown and context menu background.
+    pub menu: Color32,
+    /// Outline of secondary buttons and fields under the pointer.
+    pub border_hover: Color32,
+    /// Accent pressed (primary button held down).
+    pub accent_active: Color32,
     /// Outline of secondary (outlined) buttons.
     pub button_border: Color32,
     /// Default Layer 1 selection colour and selected-anchor fill.
@@ -203,69 +298,140 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// The interface's tokens: the palette's dark colours at every brightness.
+    /// The interface's tokens: palette A (Native Illustrator Dark) at every brightness.
     pub fn for_brightness(_b: Brightness) -> Self {
-        use palette::{ACCENT, BACKGROUND, LIGHT, PRIMARY, SELECTED, SURFACE, color as c};
+        use palette::{color as c, native};
         let hex = |s: u32| Color32::from_rgb((s >> 16) as u8, (s >> 8) as u8, s as u8);
-        let bg = c(BACKGROUND);
+        let bg = c(native::PANEL);
         let measure_bg = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 235);
         Tokens {
             dark: true,
-            app_bar: bg,
+            app_bar: c(native::FRAME),
             panel: bg,
-            panel_darker: bg,
-            window: bg,
-            window_panel: c(SURFACE),
-            surface: c(SURFACE),
-            card: bg,
-            card_hover: c(SELECTED),
-            input: bg,
-            input_border: c(SURFACE),
-            border: c(SURFACE),
-            divider: c(SURFACE),
-            text: c(LIGHT),
-            text_dim: c(LIGHT),
-            text_disabled: c(SURFACE),
-            icon: c(LIGHT),
-            hover: c(SELECTED),
-            tool_active: c(SELECTED),
-            accent: c(ACCENT),
-            accent_strong: c(PRIMARY),
-            accent_hover: c(ACCENT),
-            row_selected: c(SELECTED),
-            pasteboard: bg,
+            panel_darker: c(native::PASTEBOARD),
+            window: c(native::MENU),
+            window_panel: c(native::MENU),
+            surface: c(native::FRAME),
+            card: c(native::FRAME),
+            card_hover: c(native::TAB_INACTIVE),
+            input: c(native::INPUT),
+            input_border: c(native::STROKE),
+            border: c(native::STROKE),
+            divider: c(native::DIVIDER),
+            text: c(native::TEXT),
+            text_dim: c(native::TEXT_DIM),
+            text_disabled: c(native::STROKE),
+            icon: c(native::ICON),
+            hover: c(native::HOVER),
+            tool_active: c(native::ACTIVE),
+            accent: c(native::SELECT),
+            accent_strong: c(native::PRIMARY),
+            accent_hover: c(native::SELECT),
+            accent_active: c(native::SELECT),
+            row_selected: c(native::SELECT),
+            pasteboard: c(native::PASTEBOARD),
             ruler: bg,
-            ruler_tick: c(LIGHT),
+            ruler_tick: c(native::TEXT_DIM),
             // Canvas markers keep their own colours: they are drawn on the art, not as interface.
             smart_guide: hex(0xff3dfc),
             guide: hex(0x4affff),
             measure_bg,
-            button: bg,
+            button: c(native::TAB_ACTIVE),
             radius: 4,
-            check_box: bg,
-            check_tick: c(LIGHT),
-            secondary_border: c(SURFACE),
-            text_strong: c(LIGHT),
-            tab_strip: bg,
-            button_border: c(SURFACE),
+            check_box: c(native::SELECT),
+            check_tick: c(native::TEXT),
+            secondary_border: c(native::STROKE),
+            text_strong: c(native::TEXT),
+            tab_strip: c(native::TAB_INACTIVE),
+            tab_active: c(native::TAB_ACTIVE),
+            tab_inactive: c(native::TAB_INACTIVE),
+            well: c(native::WELL),
+            top_edge: c(native::TOP_EDGE),
+            disabled_button: c(native::DISABLED_BUTTON),
+            scroll_track: c(native::SCROLL_TRACK),
+            scroll_thumb: c(native::SCROLL_THUMB),
+            scroll_thumb_hover: c(native::SCROLL_THUMB_HOVER),
+            menu: c(native::MENU),
+            border_hover: c(native::STROKE),
+            button_border: c(native::STROKE),
             selection: hex(0x4f80ff),
             anchor_selected: hex(0x3d82ff),
-            flyout_active: c(ACCENT),
+            flyout_active: c(native::SELECT),
             font_size: 13.0,
-            caption_close: c(SELECTED),
-            caption_close_text: c(LIGHT),
+            caption_close: c(native::HOVER),
+            caption_close_text: c(native::TEXT),
             highlight: hex(0xff3030),
             bleed: hex(0xf03030),
             artboard_mark: hex(0x808080),
-            error: c(LIGHT),
-            warning: c(LIGHT),
+            error: c(native::TEXT),
+            warning: c(native::TEXT),
             axis_x: hex(0xef6058),
             axis_y: hex(0x45af63),
             axis_z: hex(0x378ef0),
         }
     }
 
-    /// The Classic colour scheme draws in the same interface palette, on the Modern metrics.
+    /// These tokens in palette B (Adobe Spectrum Dark): the Home screen and New Document window.
+    pub fn spectrum(self) -> Self {
+        use palette::{color as c, spectrum as s};
+        let measure_bg = Color32::from_rgba_unmultiplied(
+            c(s::SURFACE_1).r(),
+            c(s::SURFACE_1).g(),
+            c(s::SURFACE_1).b(),
+            235,
+        );
+        Tokens {
+            dark: true,
+            app_bar: c(s::BACKGROUND),
+            panel: c(s::SURFACE_1),
+            panel_darker: c(s::BACKGROUND),
+            window: c(s::SURFACE_2),
+            window_panel: c(s::SURFACE_1),
+            surface: c(s::SURFACE_1),
+            card: c(s::SURFACE_2),
+            card_hover: c(s::INACTIVE),
+            input: c(s::SURFACE_2),
+            input_border: c(s::BORDER),
+            border: c(s::BORDER),
+            divider: c(s::INACTIVE),
+            text: c(s::TEXT),
+            text_dim: c(s::TEXT_SECONDARY),
+            text_disabled: c(s::ICON_DISABLED),
+            icon: c(s::TEXT_HEADING),
+            hover: c(s::BORDER),
+            tool_active: c(s::INACTIVE),
+            accent: c(s::ACCENT),
+            accent_strong: c(s::ACCENT),
+            accent_hover: c(s::ACCENT_HOVER),
+            accent_active: c(s::ACCENT_ACTIVE),
+            row_selected: c(s::ACCENT),
+            pasteboard: c(s::BACKGROUND),
+            ruler: c(s::SURFACE_1),
+            ruler_tick: c(s::TEXT_SECONDARY),
+            measure_bg,
+            button: c(s::INACTIVE),
+            check_box: c(s::ACCENT),
+            check_tick: c(s::TEXT_HEADING),
+            secondary_border: c(s::BORDER),
+            text_strong: c(s::TEXT_HEADING),
+            tab_strip: c(s::SURFACE_1),
+            tab_active: c(s::SURFACE_2),
+            tab_inactive: c(s::SURFACE_1),
+            well: c(s::SURFACE_1),
+            top_edge: c(s::ICON_DISABLED),
+            disabled_button: c(s::INACTIVE),
+            scroll_track: c(s::SURFACE_1),
+            scroll_thumb: c(s::BORDER_HOVER),
+            scroll_thumb_hover: c(s::ICON_DISABLED),
+            menu: c(s::SURFACE_2),
+            border_hover: c(s::BORDER_HOVER),
+            button_border: c(s::BORDER),
+            flyout_active: c(s::ACCENT),
+            ..self
+        }
+    }
+
+    /// The Classic colour scheme draws in palette A, on the Modern metrics.
     pub fn classic(b: Brightness) -> Self {
         Self::for_brightness(b)
     }
@@ -279,19 +445,20 @@ impl Tokens {
     }
 
     /// These tokens with `accent`: the accent, the buttons filled with it, the active item in
-    /// flyouts and the selected rows, all in the interface palette's blues.
+    /// flyouts and the selected rows, all in palette A's blues.
     pub fn with_accent(self, accent: Accent) -> Self {
-        use palette::{BACKGROUND, LIGHT, SELECTED, color as c};
+        use palette::{color as c, native};
         let (a, strong) = accent.colors(self.dark);
         Tokens {
             accent: c(a),
             accent_strong: c(strong),
             accent_hover: c(accent.hover(self.dark)),
+            accent_active: c(a),
             flyout_active: c(a),
-            row_selected: c(SELECTED),
-            tool_active: c(SELECTED),
-            check_box: c(BACKGROUND),
-            check_tick: c(LIGHT),
+            row_selected: c(native::SELECT),
+            tool_active: c(native::ACTIVE),
+            check_box: c(native::SELECT),
+            check_tick: c(native::TEXT),
             ..self
         }
     }
@@ -302,6 +469,24 @@ impl Tokens {
     pub fn cr(&self) -> CornerRadius {
         CornerRadius::same(self.radius)
     }
+}
+
+/// Runs `f` with palette B tokens in force (the Home screen, the New Document window), then puts
+/// the previous tokens back.
+pub fn with_spectrum<R>(ctx: &egui::Context, f: impl FnOnce() -> R) -> R {
+    struct Restore<'a> {
+        ctx: &'a egui::Context,
+        prev: Tokens,
+    }
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, self.prev));
+        }
+    }
+    let prev = Tokens::get(ctx);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, prev.spectrum()));
+    let _restore = Restore { ctx, prev };
+    f()
 }
 
 /// The toolbar, the panel dock and the icon rail are cards: `body` drawn on the panel colour with
@@ -447,10 +632,10 @@ pub fn apply_with(ctx: &egui::Context, b: Brightness, accent: Accent, scheme: Sc
     v.window_fill = t.window;
     v.extreme_bg_color = t.input;
     v.faint_bg_color = t.panel_darker;
-    v.window_stroke = Stroke::new(1.0, t.border);
+    v.window_stroke = Stroke::new(1.0, t.divider);
     v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(8);
-    v.selection.bg_fill = palette::color(palette::ACCENT);
+    v.selection.bg_fill = t.accent;
     v.selection.stroke = Stroke::new(1.0, t.text_strong);
     v.hyperlink_color = t.accent;
     v.override_text_color = Some(t.text);
@@ -463,9 +648,11 @@ pub fn apply_with(ctx: &egui::Context, b: Brightness, accent: Accent, scheme: Sc
         Stroke::new(1.0, t.text),
     );
     w.noninteractive.bg_stroke = Stroke::new(1.0, t.divider);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, t.text_disabled);
     w.inactive.bg_stroke = Stroke::NONE;
-    w.hovered.bg_stroke = Stroke::new(1.0, t.input_border);
+    w.hovered.bg_stroke = Stroke::NONE;
     w.active.bg_stroke = Stroke::new(1.0, t.accent);
+    w.open.bg_stroke = Stroke::NONE;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(6.0, 5.0);
@@ -514,50 +701,82 @@ mod tests {
         }
     }
 
-    /// The interface is drawn in the six colours of [`palette`]: the dark background, the dialog
-    /// surface, the primary blue, the accent blue, the selected-row blue-grey and the light grey.
+    /// The interface is drawn in the colours of palette A (Native Illustrator Dark).
     #[test]
-    fn the_default_theme_is_the_interface_palette() {
-        use palette::{ACCENT, BACKGROUND, LIGHT, PRIMARY, SELECTED, SURFACE, color as c};
+    fn the_default_theme_is_palette_a() {
+        use palette::{color as c, native};
         let t = Tokens::for_scheme(Scheme::Modern, Brightness::default(), Accent::default());
         for (name, got, want) in [
-            ("app_bar", t.app_bar, BACKGROUND),
-            ("panel", t.panel, BACKGROUND),
-            ("window", t.window, BACKGROUND),
-            ("surface", t.surface, SURFACE),
-            ("input", t.input, BACKGROUND),
-            ("input_border", t.input_border, SURFACE),
-            ("divider", t.divider, SURFACE),
-            ("text", t.text, LIGHT),
-            ("icon", t.icon, LIGHT),
-            ("hover", t.hover, SELECTED),
-            ("tool_active", t.tool_active, SELECTED),
-            ("accent", t.accent, ACCENT),
-            ("accent_strong", t.accent_strong, PRIMARY),
-            ("row_selected", t.row_selected, SELECTED),
-            ("button", t.button, BACKGROUND),
-            ("button_border", t.button_border, SURFACE),
-            ("check_box", t.check_box, BACKGROUND),
-            ("check_tick", t.check_tick, LIGHT),
-            ("text_strong", t.text_strong, LIGHT),
+            ("app_bar", t.app_bar, native::FRAME),
+            ("panel", t.panel, native::PANEL),
+            ("window", t.window, native::MENU),
+            ("menu", t.menu, native::MENU),
+            ("tab_active", t.tab_active, native::TAB_ACTIVE),
+            ("tab_inactive", t.tab_inactive, native::TAB_INACTIVE),
+            ("pasteboard", t.pasteboard, native::PASTEBOARD),
+            ("well", t.well, native::WELL),
+            ("input", t.input, native::INPUT),
+            ("input_border", t.input_border, native::STROKE),
+            ("divider", t.divider, native::DIVIDER),
+            ("text", t.text, native::TEXT),
+            ("text_dim", t.text_dim, native::TEXT_DIM),
+            ("text_disabled", t.text_disabled, native::STROKE),
+            ("icon", t.icon, native::ICON),
+            ("hover", t.hover, native::HOVER),
+            ("tool_active", t.tool_active, native::ACTIVE),
+            ("accent", t.accent, native::SELECT),
+            ("accent_strong", t.accent_strong, native::PRIMARY),
+            ("row_selected", t.row_selected, native::SELECT),
+            ("button", t.button, native::TAB_ACTIVE),
+            ("button_border", t.button_border, native::STROKE),
+            ("check_box", t.check_box, native::SELECT),
+            ("check_tick", t.check_tick, native::TEXT),
+            ("text_strong", t.text_strong, native::TEXT),
         ] {
             assert_eq!(got, c(want), "{name}");
         }
-        // The dialogs sit on the surface colour, apart from the dark panels behind them.
+        // The dialogs sit on the frame colour, apart from the panels behind them.
         assert_ne!(t.surface, t.panel);
         assert_ne!(t.accent, t.accent_strong, "the accent and the primary button blues differ");
     }
 
-    /// Classic keeps the Modern corners and draws in the same interface palette.
+    /// The Home screen and New Document window draw in palette B (Adobe Spectrum Dark).
+    #[test]
+    fn spectrum_tokens_are_palette_b() {
+        use palette::{color as c, spectrum as s};
+        let t = Tokens::for_brightness(Brightness::default()).spectrum();
+        for (name, got, want) in [
+            ("app_bar", t.app_bar, s::BACKGROUND),
+            ("panel", t.panel, s::SURFACE_1),
+            ("card", t.card, s::SURFACE_2),
+            ("button", t.button, s::INACTIVE),
+            ("border", t.border, s::BORDER),
+            ("input", t.input, s::SURFACE_2),
+            ("input_border", t.input_border, s::BORDER),
+            ("text", t.text, s::TEXT),
+            ("text_dim", t.text_dim, s::TEXT_SECONDARY),
+            ("text_strong", t.text_strong, s::TEXT_HEADING),
+            ("accent", t.accent, s::ACCENT),
+            ("accent_strong", t.accent_strong, s::ACCENT),
+            ("accent_hover", t.accent_hover, s::ACCENT_HOVER),
+            ("accent_active", t.accent_active, s::ACCENT_ACTIVE),
+            ("check_box", t.check_box, s::ACCENT),
+            ("border_hover", t.border_hover, s::BORDER_HOVER),
+        ] {
+            assert_eq!(got, c(want), "{name}");
+        }
+    }
+
+    /// Classic keeps the Modern corners and draws in palette A.
     #[test]
     fn classic_scheme_keeps_the_corners_and_the_palette() {
-        use palette::{ACCENT, PRIMARY, color as c};
+        use palette::{color as c, native};
         for b in Brightness::ALL {
             let (modern, classic) = (Tokens::for_brightness(b), Tokens::for_scheme(Scheme::Classic, b, Accent::Pink));
             assert_eq!(classic.radius, modern.radius);
             assert_eq!(classic.dark, modern.dark, "{b:?}");
-            assert_eq!(classic.accent, c(ACCENT));
-            assert_eq!(classic.accent_strong, c(PRIMARY));
+            assert_eq!(classic.accent, c(native::SELECT));
+            assert_eq!(classic.accent_strong, c(native::PRIMARY));
             assert_eq!(Scheme::parse(Scheme::Classic.id()), Some(Scheme::Classic));
         }
     }

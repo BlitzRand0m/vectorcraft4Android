@@ -169,9 +169,13 @@ fn set_layout(d: &mut Dialog, key: &str, v: Value) {
     d.fields.insert("artboardLayout".into(), l);
 }
 
-/// The New Document dialog window `id` in the shared modal frame.
+/// The New Document dialog window `id` in the shared modal frame, drawn in palette B (Adobe
+/// Spectrum Dark) over its #252525 background.
 fn window(ctx: &egui::Context, id: &str, margin: i8, add: impl FnOnce(&mut egui::Ui)) {
-    super::modal::show(ctx, id, egui::Id::unique(("dialog", id)), -20.0, margin, add);
+    theme::with_spectrum(ctx, || {
+        let fill = Tokens::get(ctx).panel_darker;
+        super::modal::show_filled(ctx, id, egui::Id::unique(("dialog", id)), -20.0, margin, fill, add);
+    });
 }
 
 /// What the buttons of a window asked for.
@@ -197,9 +201,9 @@ impl Buttons {
 fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
     let Some(mut d) = app.ui.dialog.clone() else { return };
     sync(app, &mut d);
-    let t = Tokens::get(ctx);
     let mut b = Buttons::default();
     window(ctx, KIND, 0, |ui| {
+        let t = Tokens::get(ui.ctx());
         // No heading: the top margin (14) and the empty part of the category tabs' row (30) move the
         // window.
         super::modal::drag_band(ui, ui.max_rect().top() + 44.0);
@@ -296,9 +300,9 @@ pub fn preset_card(ui: &mut egui::Ui, s: &DocSettings, selected: bool) -> egui::
     let label = preset_name(&s.name);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(146.0, 150.0), egui::Sense::click());
     let p = ui.painter();
-    p.rect_filled(r, egui::CornerRadius::same(6), if resp.hovered() || selected { t.card_hover } else { t.card });
+    p.rect_filled(r, egui::CornerRadius::same(6), if selected { t.card } else if resp.hovered() { t.card_hover } else { t.card });
     if selected {
-        p.rect_stroke(r, egui::CornerRadius::same(6), egui::Stroke::new(2.0, t.accent_strong), egui::StrokeKind::Inside);
+        p.rect_stroke(r, egui::CornerRadius::same(6), egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
     }
     let k = (60.0 / s.width.max(s.height).max(1e-9)) as f32;
     let page = egui::Rect::from_center_size(
@@ -310,7 +314,7 @@ pub fn preset_card(ui: &mut egui::Ui, s: &DocSettings, selected: bool) -> egui::
     // The name on up to two lines, then the size.
     let mut job = egui::text::LayoutJob::single_section(
         label.to_string(),
-        egui::TextFormat { font_id: theme::semibold(11.5), color: t.text_strong, ..Default::default() },
+        egui::TextFormat { font_id: theme::semibold(11.5), color: t.text, ..Default::default() },
     );
     job.halign = egui::Align::Center;
     job.wrap = egui::text::TextWrapping { max_width: r.width() - 14.0, max_rows: 2, break_anywhere: false, overflow_character: Some('…') };
@@ -516,11 +520,11 @@ fn advanced(ui: &mut egui::Ui, d: &mut Dialog, label: f32, field: f32) {
 fn show_more(app: &mut VectorcraftApp, ctx: &egui::Context) {
     let Some(mut d) = app.ui.dialog.clone() else { return };
     sync(app, &mut d);
-    let t = Tokens::get(ctx);
     let mut b = Buttons::default();
     let mut templates = false;
     const L: f32 = 150.0;
     window(ctx, MORE, 22, |ui| {
+        let t = Tokens::get(ui.ctx());
         ui.set_width(392.0);
         super::modal::heading(ui, tl!("More Settings"));
         ui.add_space(12.0);

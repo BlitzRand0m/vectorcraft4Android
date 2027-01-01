@@ -12,12 +12,38 @@ use crate::theme::{self, Tokens};
 /// screen's centre until it is moved, with `margin` inside its frame. `add` draws the contents and
 /// should start with [`heading`] (or [`drag_band`]) so the window can be moved.
 pub(crate) fn show<R>(ctx: &egui::Context, title: &str, id: Id, nudge: f32, margin: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
-    show_at(ctx, title, id, egui::vec2(0.0, nudge), margin, add)
+    let fill = Tokens::get(ctx).surface;
+    show_filled(ctx, title, id, nudge, margin, fill, add)
+}
+
+/// [`show`] with its window filled in `fill` (the New Document window's palette B background).
+pub(crate) fn show_filled<R>(
+    ctx: &egui::Context,
+    title: &str,
+    id: Id,
+    nudge: f32,
+    margin: i8,
+    fill: egui::Color32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    show_at_filled(ctx, title, id, egui::vec2(0.0, nudge), margin, fill, add)
 }
 
 /// A modal that starts at a chosen offset, then keeps the user's dragged position.
 pub(crate) fn show_at<R>(ctx: &egui::Context, title: &str, id: Id, initial: Vec2, margin: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
-    let t = Tokens::get(ctx);
+    let fill = Tokens::get(ctx).surface;
+    show_at_filled(ctx, title, id, initial, margin, fill, add)
+}
+
+fn show_at_filled<R>(
+    ctx: &egui::Context,
+    title: &str,
+    id: Id,
+    initial: Vec2,
+    margin: i8,
+    fill: egui::Color32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
     let dim = backdrop();
     egui::Area::new(dim.id).order(dim.order).fixed_pos(egui::Pos2::ZERO).show(ctx, |ui| {
         // Modal, but the canvas isn't dimmed so previews stay readable (as in the reference app).
@@ -31,7 +57,7 @@ pub(crate) fn show_at<R>(ctx: &egui::Context, title: &str, id: Id, initial: Vec2
         .resizable(false)
         .title_bar(false)
         .anchor(egui::Align2::CENTER_CENTER, offset(ctx, id, initial))
-        .frame(egui::Frame::window(&ctx.global_style()).fill(t.surface).inner_margin(egui::Margin::same(margin)))
+        .frame(egui::Frame::window(&ctx.global_style()).fill(fill).inner_margin(egui::Margin::same(margin)))
         .show(ctx, add)?;
     keep_rest(ctx, id, shown.response.rect.height());
     shown.inner
@@ -47,7 +73,7 @@ pub(crate) fn backdrop() -> egui::LayerId {
 pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     // Not selectable: a drag on it moves the window instead of selecting its text.
-    let r = ui.add(egui::Label::new(egui::RichText::new(text).font(theme::semibold(16.0)).color(t.text)).selectable(false));
+    let r = ui.add(egui::Label::new(egui::RichText::new(text).font(theme::semibold(16.0)).color(t.text_strong)).selectable(false));
     drag_band(ui, r.rect.bottom());
 }
 

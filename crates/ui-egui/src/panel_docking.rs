@@ -1222,8 +1222,8 @@ fn dock_style(ui: &egui::Ui) -> craft_ui::docking::DockStyle {
     let mut style = craft_ui::docking::DockStyle::from_ui(ui);
     style.tab_height = 33.0;
     style.background = t.panel;
-    style.tab_background = t.tab_strip;
-    style.active_background = t.button;
+    style.tab_background = t.tab_inactive;
+    style.active_background = t.tab_active;
     style.text = t.text_strong;
     style.inactive_text = t.text_dim;
     style.border = egui::Stroke::new(1.0, t.border);

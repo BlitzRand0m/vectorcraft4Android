@@ -123,7 +123,7 @@ pub fn start(kind: i32, mime: &str, title: &str, initial_uri: &str) -> Option<i3
 /// display names arrive newline-joined (a document URI never holds a newline).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_storyteller_vectorcraft_SafBridgeActivity_nativeOnResult(
-    env: jni::JNIEnv<'_>,
+    mut env: jni::JNIEnv<'_>,
     _this: jni::objects::JObject<'_>,
     request_id: jni::sys::jint,
     ok: jni::sys::jboolean,
@@ -131,8 +131,8 @@ pub extern "system" fn Java_ai_storyteller_vectorcraft_SafBridgeActivity_nativeO
     names: jni::objects::JString<'_>,
     error: jni::objects::JObject<'_>,
 ) {
-    let uris = joined(&env, &uris);
-    let names = joined(&env, &names);
+    let uris = joined(&mut env, &uris);
+    let names = joined(&mut env, &names);
     let error = if error.is_null() {
         None
     } else {
@@ -142,7 +142,7 @@ pub extern "system" fn Java_ai_storyteller_vectorcraft_SafBridgeActivity_nativeO
 }
 
 /// The newline-separated entries of a Java `String`, empty ones left out.
-fn joined(env: &jni::JNIEnv<'_>, value: &jni::objects::JString<'_>) -> Vec<String> {
+fn joined(env: &mut jni::JNIEnv<'_>, value: &jni::objects::JString<'_>) -> Vec<String> {
     if value.is_null() {
         return Vec::new();
     }

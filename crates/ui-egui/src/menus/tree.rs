@@ -47,7 +47,6 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
                 c("Revert", "file.revert"),
                 Sep,
                 c("Place…", "file.place"),
-                Sep,
                 sub(
                     "Export",
                     vec![
