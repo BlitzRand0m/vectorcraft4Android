@@ -564,6 +564,9 @@ fn render_android_files(ui: &egui::Context) {
                     }
                 }
                 ui.label(browser.dir.display().to_string());
+                if ui.button(t("Permissions")).clicked() {
+                    crate::saf::request_storage_permissions_again();
+                }
             });
             if let Some(err) = &browser.error {
                 ui.colored_label(ui.visuals().error_fg_color, err);
@@ -572,12 +575,13 @@ fn render_android_files(ui: &egui::Context) {
             let mut go_into: Option<String> = None;
             egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                 for (name, is_dir) in &entries {
-                    if !*is_dir && !browser_name_allowed(name, &exts) {
-                        continue;
-                    }
                     let selected = !*is_dir && browser.selected.as_deref() == Some(name.as_str());
-                    let label = if *is_dir { format!("{name}/") } else { name.clone() };
-                    if ui.selectable_label(selected, label).clicked() {
+                    let text = if *is_dir { format!("{name}/") } else { name.clone() };
+                    // A file outside the request's types stays visible (dimmed) so a wrong filter
+                    // never makes a folder look empty; the engine reports a type it can't read.
+                    let supported = *is_dir || browser_name_allowed(name, &exts);
+                    let text = if supported { egui::RichText::new(text) } else { egui::RichText::new(text).weak() };
+                    if ui.selectable_label(selected, text).clicked() {
                         if *is_dir {
                             go_into = Some(name.clone());
                         } else {

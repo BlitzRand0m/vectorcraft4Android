@@ -82,6 +82,23 @@ pub struct AndroidPointerSample {
     pub touch_minor: f32,
 }
 
+impl AndroidPointerSample {
+    /// The contact is a finger on the touch screen (not a pen, not a mouse).
+    pub fn is_touch(&self) -> bool {
+        self.tool_type == TOOL_TYPE_FINGER
+    }
+
+    /// The contact is a pen (a stylus, either end): `is_touch` and `is_mouse` say the others.
+    pub fn is_pen(&self) -> bool {
+        matches!(self.tool_type, TOOL_TYPE_STYLUS | TOOL_TYPE_ERASER)
+    }
+
+    /// The contact is a mouse.
+    pub fn is_mouse(&self) -> bool {
+        self.tool_type == TOOL_TYPE_MOUSE
+    }
+}
+
 impl Default for AndroidPointerSample {
     fn default() -> Self {
         Self {
@@ -321,6 +338,9 @@ impl ModalField {
 struct StylusState {
     /// Pointer ID currently recognized as active stylus.
     active_stylus_id: Option<i32>,
+    /// The touch contact the active stylus makes, as the canvas's touch events name it: its
+    /// contacts are the pen's, never a finger's.
+    active_stylus_touch: Option<egui::TouchId>,
     /// Whether the barrel/secondary button is held during the current stroke.
     barrel_held: bool,
     /// Pending barrel strokes waiting for egui raw input rewrite.
@@ -464,6 +484,8 @@ thread_local! {
 
 /// Keep [`touch::source`] in step with the shell's pointer events: a touch contact is a finger,
 /// pointer events with no finger down are a mouse or a pen (a pen already reported stays a pen).
+/// The stylus's own contacts stay the pen's, and a palm contact (measured palm-sized, reported by
+/// the shell, or the writing hand's while the pen touches the screen) never becomes a finger.
 fn sync_pointer_source(raw: &egui::RawInput) {
     for ev in &raw.events {
         match ev {
@@ -480,14 +502,23 @@ fn sync_pointer_source(raw: &egui::RawInput) {
                         egui::TouchPhase::Move => {}
                     }
                 });
+                // The pen's own contact: it is the pen, wherever the tap is.
+                if STYLUS_STATE.with(|s| s.borrow().active_stylus_touch == Some(*id)) {
+                    touch::set_source(Source::Pen);
+                    continue;
+                }
+                // A palm is no finger: it never drives the canvas as touch.
+                if touch::is_palm(*id) {
+                    continue;
+                }
                 if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move) {
                     touch::set_source(Source::Finger);
-                } else if ACTIVE_TOUCHES.with(|t| t.borrow().is_empty()) {
+                } else if ACTIVE_TOUCHES.with(|t| t.borrow().is_empty()) && touch::source() != Source::Pen {
                     touch::set_source(Source::Mouse);
                 }
             }
             Event::PointerButton { .. } | Event::PointerMoved(_) => {
-                if ACTIVE_TOUCHES.with(|t| t.borrow().is_empty()) && touch::source() != Source::Pen {
+                if ACTIVE_TOUCHES.with(|t| t.borrow().is_empty()) && !touch::pen_contact() && touch::source() != Source::Pen {
                     touch::set_source(Source::Mouse);
                 }
             }
@@ -608,16 +639,13 @@ pub fn compute_pen_pose(tilt_radians: f32, orientation_radians: f32) -> PenPose 
 ///
 /// Returns `(Option<PenSample>, Option<Source>, bool /* is_barrel_pressed */)`.
 pub fn process_pointer_sample(sample: &AndroidPointerSample) -> (Option<PenSample>, Option<Source>, bool) {
-    let is_stylus = matches!(sample.tool_type, TOOL_TYPE_STYLUS | TOOL_TYPE_ERASER);
-    let is_finger = sample.tool_type == TOOL_TYPE_FINGER;
-
-    if is_finger {
-        // Finger touch event: if a pen was previously seen, palm rejection keeps it as Finger
-        // for navigation only; otherwise standard touch.
+    if sample.is_touch() {
+        // A finger touch: it is a finger and never a pen or a mouse, so Block finger for tools
+        // and objects reaches it (palm rejection keeps a palm away from the canvas before this).
         return (None, Some(Source::Finger), false);
     }
 
-    if !is_stylus {
+    if !sample.is_pen() {
         // Unknown or plain mouse
         return (None, Some(Source::Mouse), false);
     }
@@ -651,17 +679,23 @@ pub fn process_pointer_sample(sample: &AndroidPointerSample) -> (Option<PenSampl
 /// Handle an incoming batch of historical and current pointer samples from an Android MotionEvent.
 pub fn handle_motion_sample(sample: &AndroidPointerSample) {
     let (pen_opt, source_opt, barrel) = process_pointer_sample(sample);
+    let touch_id = egui::TouchId::from(sample.pointer_id.max(0) as u64);
 
-    if let Some(source) = source_opt {
-        touch::set_source(source);
+    // Palm rejection: the contact patch of a touch contact (AXIS_TOUCH_MAJOR/MINOR, already in
+    // screen points) tells a palm or the side of a hand from a fingertip. A palm-sized contact is
+    // rejected for as long as it stays down: it draws, clicks and taps nothing. The patch is
+    // reported before the source, so a palm is never taken for a finger first.
+    if !sample.is_pen() && !sample.is_mouse() && sample.touch_major > 0.0 {
+        touch::report_contact_patch(touch_id, sample.touch_major, sample.touch_minor);
     }
 
-    // Palm rejection: the contact patch of a finger contact (AXIS_TOUCH_MAJOR/MINOR, already in
-    // screen points) tells a palm or the side of a hand from a fingertip. A palm-sized contact is
-    // rejected for as long as it stays down: it draws, clicks and taps nothing.
-    if sample.tool_type == TOOL_TYPE_FINGER && sample.touch_major > 0.0 {
-        let id = egui::TouchId::from(sample.pointer_id.max(0) as u64);
-        touch::report_contact_patch(id, sample.touch_major, sample.touch_minor);
+    if let Some(source) = source_opt {
+        // A palm-sized contact, or any finger while the pen touches the screen, is the writing
+        // hand's, not a finger: it never becomes the pointer's source.
+        let palm = !sample.is_pen() && (touch::patch_is_palm((sample.touch_major, sample.touch_minor)) || touch::pen_contact());
+        if !(palm && source == Source::Finger) {
+            touch::set_source(source);
+        }
     }
 
     if let Some(pen) = pen_opt {
@@ -679,6 +713,7 @@ pub fn handle_motion_sample(sample: &AndroidPointerSample) {
             let mut s = state.borrow_mut();
             if sample.action == ACTION_DOWN {
                 s.active_stylus_id = Some(sample.pointer_id);
+                s.active_stylus_touch = Some(touch_id);
                 s.barrel_held = barrel;
                 if barrel {
                     s.pending_barrel.push(sample.pointer_id);
@@ -686,6 +721,7 @@ pub fn handle_motion_sample(sample: &AndroidPointerSample) {
             } else if matches!(sample.action, ACTION_UP | ACTION_CANCEL) {
                 if s.active_stylus_id == Some(sample.pointer_id) {
                     s.active_stylus_id = None;
+                    s.active_stylus_touch = None;
                     s.barrel_held = false;
                 }
                 s.pending_barrel.retain(|id| *id != sample.pointer_id);
@@ -700,9 +736,15 @@ pub fn handle_motion_sample(sample: &AndroidPointerSample) {
                 s.barrel_held = true;
             }
         });
-    } else if sample.tool_type == TOOL_TYPE_MOUSE {
-        // Plain mouse moved: clear pen feed
-        start().set(None);
+    } else {
+        if matches!(sample.action, ACTION_UP | ACTION_CANCEL) {
+            // The contact lifted: its measured patch is forgotten (a contact id is reused).
+            touch::contact_ended(touch_id);
+        }
+        if sample.is_mouse() {
+            // Plain mouse moved: clear pen feed
+            start().set(None);
+        }
     }
 }
 

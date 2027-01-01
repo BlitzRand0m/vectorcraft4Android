@@ -64,22 +64,39 @@ pub fn source() -> Source {
     SOURCE.with(Cell::get)
 }
 
-/// The pointer's presses come from a finger: they navigate and move nothing on the canvas.
-pub(crate) fn pointer_is_finger() -> bool {
+/// The pointer's presses come from a finger (a touch contact): it draws nothing on the canvas
+/// (`is_pen` and `is_mouse` say the other sources).
+pub fn is_touch() -> bool {
     SOURCE.with(Cell::get) == Source::Finger
 }
 
+/// The pointer's presses come from a pen (a stylus).
+pub fn is_pen() -> bool {
+    SOURCE.with(Cell::get) == Source::Pen
+}
+
+/// The pointer's presses come from a mouse, or a platform that can't tell (the desktop apps).
+pub fn is_mouse() -> bool {
+    SOURCE.with(Cell::get) == Source::Mouse
+}
+
+/// The pointer's presses come from a finger: they navigate and move nothing on the canvas.
+pub(crate) fn pointer_is_finger() -> bool {
+    is_touch()
+}
+
 /// A finger is blocked from the canvas's tools and objects (Preferences › General › Block finger
-/// for tools and objects): with it on, a finger's press selects no tool and moves no object,
-/// anchor, handle or artboard; a pen, the mouse and the two-finger gestures work as before.
+/// for tools and objects): with it on, a finger's press selects no tool, starts no pan of the view
+/// and moves no object, anchor, handle or artboard; a pen, the mouse and the two-finger gestures
+/// work as before.
 pub(crate) fn finger_blocked(prefs: &vectorcraft_engine::Prefs) -> bool {
-    prefs.block_finger && pointer_is_finger()
+    prefs.block_finger && is_touch()
 }
 
 /// A finger is blocked (`block`) while it drives the pointer ([`finger_blocked`], for callers
 /// that hold the setting and not the preferences).
 pub fn finger_blocked_with(block: bool) -> bool {
-    block && pointer_is_finger()
+    block && is_touch()
 }
 
 /// A palm a shell reads itself rests on the screen (`false`: it lifted): the canvas's contacts
@@ -121,6 +138,8 @@ pub fn report_contact_patch(id: TouchId, width: f32, height: f32) {
     }
     let size = (width.abs(), height.abs());
     if !patch_is_palm(size) {
+        // A contact measured a fingertip (a contact id is reused): it is no palm either.
+        contact_ended(id);
         return;
     }
     PATCHES.with(|p| {
@@ -159,14 +178,22 @@ fn patch_is_palm_contact(id: TouchId) -> bool {
 }
 
 /// The contact `id` ended, whatever it was: its patch size is forgotten (a contact id is reused).
-pub(crate) fn contact_ended(id: TouchId) {
+pub fn contact_ended(id: TouchId) {
     PATCHES.with(|p| p.borrow_mut().retain(|(d, _)| *d != id));
 }
 
-/// A touch `id` of this frame the canvas takes for a palm: the platform measured it palm-sized, or
-/// the pen touches the screen while the hand rests on it.
-pub(crate) fn is_palm(id: TouchId) -> bool {
-    patch_is_palm_contact(id) || pen_contact()
+/// A touch `id` of this frame the canvas takes for a palm: the platform measured it palm-sized, a
+/// shell reported a palm resting on the screen, or the pen touches the screen while the hand rests
+/// on it.
+pub fn is_palm(id: TouchId) -> bool {
+    patch_is_palm_contact(id) || pen_contact() || palm_reporting()
+}
+
+/// The writing hand rests on the screen: a palm-sized contact patch was measured, a shell reported
+/// a palm, or the pen touches the screen (every contact of its hand is the palm). No tool press
+/// may begin under it, and no touch gesture may pan or zoom the canvas.
+pub(crate) fn palm_contact_down() -> bool {
+    pen_contact() || palm_reporting() || PATCHES.with(|p| !p.borrow().is_empty())
 }
 
 /// Set the session-only pen policy (reload starts with finger drawing enabled).
@@ -419,7 +446,7 @@ impl Taps {
 
     /// The writing hand rests on the canvas: no tool press may begin under it.
     pub(crate) fn palm_down(&self) -> bool {
-        !self.palms.is_empty() || self.shell_palm || pen_contact()
+        !self.palms.is_empty() || self.shell_palm || palm_contact_down()
     }
 
     /// A palm a shell reported rests on the screen (`down`), or lifted from it.
@@ -600,5 +627,23 @@ mod tests {
         set_source(Source::Mouse);
         assert!(!finger_navigates_only(), "a mouse still draws");
         set_pen_seen(false);
+    }
+
+    /// The source tells a finger from a pen and a mouse: Block finger blocks a finger only, and a
+    /// contact measured palm-sized keeps the canvas quiet before any touch gesture runs.
+    #[test]
+    fn source_tells_finger_pen_and_mouse_and_a_patch_is_a_palm() {
+        set_pen_contact(false);
+        set_source(Source::Finger);
+        assert!(is_touch() && !is_pen() && !is_mouse());
+        assert!(finger_blocked_with(true) && !finger_blocked_with(false));
+        set_source(Source::Pen);
+        assert!(is_pen() && !is_touch() && !finger_blocked_with(true), "the pen is never blocked");
+        set_source(Source::Mouse);
+        assert!(is_mouse() && !finger_blocked_with(true), "the mouse is never blocked");
+        report_contact_patch(id(20), 130.0, 90.0);
+        assert!(is_palm(id(20)) && palm_contact_down(), "a large patch is a palm at once");
+        report_contact_patch(id(20), 18.0, 16.0);
+        assert!(!is_palm(id(20)) && !palm_contact_down(), "a fingertip is no palm");
     }
 }

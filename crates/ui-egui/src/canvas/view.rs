@@ -350,7 +350,10 @@ struct ThumbDrag {
 /// once either way.
 pub(super) fn wheel(i: &egui::InputState, wheel_zooms: bool, animate: bool, line: f32, page: f32, turn: &mut WheelTurn) -> (f64, egui::Vec2) {
     // Fingers on a touch screen pan the content with them (a trackpad sends scrolls instead).
-    let pan = i.multi_touch().map_or(egui::Vec2::ZERO, |t| t.translation_delta);
+    // While the writing hand rests on the screen (a palm-sized contact, a reported palm, or the
+    // pen touching it) touch contacts move nothing: a palm never pans or zooms the canvas.
+    let writing = crate::touch::palm_contact_down();
+    let pan = if writing { egui::Vec2::ZERO } else { i.multi_touch().map_or(egui::Vec2::ZERO, |t| t.translation_delta) };
     // A wheel event's motion in points.
     let points = |unit: &egui::MouseWheelUnit, delta: egui::Vec2| match unit {
         egui::MouseWheelUnit::Point => delta,
@@ -363,7 +366,7 @@ pub(super) fn wheel(i: &egui::InputState, wheel_zooms: bool, animate: bool, line
         if let Some(m) = i.events.iter().rev().find_map(|e| if let egui::Event::MouseWheel { modifiers, .. } = e { Some(modifiers) } else { None }) {
             turn.alt = m.alt && !m.command;
         }
-        let (zoom, scroll) = (f64::from(i.zoom_delta()), i.smooth_scroll_delta);
+        let (zoom, scroll) = (if writing { 1.0 } else { f64::from(i.zoom_delta()) }, i.smooth_scroll_delta);
         if turn.alt && !animate {
             // Without Animated Zoom, Alt-wheel zooms by the wheel events themselves, on the frame
             // they arrive; the rest of egui's spread scroll is dropped.
@@ -382,7 +385,7 @@ pub(super) fn wheel(i: &egui::InputState, wheel_zooms: bool, animate: bool, line
         };
     }
     // The wheel events themselves: egui's own handling turns Cmd-wheel into a zoom.
-    let mut zoom = i.multi_touch().map_or(1.0, |t| f64::from(t.zoom_delta));
+    let mut zoom = if writing { 1.0 } else { i.multi_touch().map_or(1.0, |t| f64::from(t.zoom_delta)) };
     let mut scroll = pan;
     for e in &i.events {
         match e {

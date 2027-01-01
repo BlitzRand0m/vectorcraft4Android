@@ -26,7 +26,11 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
     // contact, a palm the shell read) lets no tool press begin, and the press a finger began
     // before it landed is dropped. The pen's own press is never blocked by the hand it writes
     // with, and its stroke is no drag of the canvas's.
-    let palm = palm_down(app, ui, view) && crate::touch::source() != crate::touch::Source::Pen;
+    let palm = palm_down(app, ui, view) && !crate::touch::is_pen();
+    // Block finger for tools and objects: a finger's press on the canvas starts nothing at all —
+    // no tool press, no artboard rename and no pan of the view; the pen, the mouse and the
+    // two-finger gestures (pinch, pan, the taps) still work.
+    let finger_blocked = crate::touch::finger_blocked(&app.session.prefs);
     // Pressed and held still, a pen or a finger opens the context menu (egui's long touch): the
     // tool's press is dropped, as a right-click presses nothing.
     if resp.long_touched() {
@@ -94,6 +98,7 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
         && resp.hovered()
         && !middle_pan
         && !palm
+        && !finger_blocked
         && !crate::touch::finger_navigates_only()
         && drag != Some(Drag::Gesture)
         && let Some(p) = at
@@ -102,8 +107,7 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
         app.ui.flyout = None;
         // The artboard's name sits above its corner. A press there renames on a double-click
         // and does not start a tool gesture (a fitted artboard, a new one, Artboard Options).
-        let finger_blocked = crate::touch::finger_blocked(&app.session.prefs);
-        if !finger_blocked && let Some(i) = artboard_name_at(app, ui, &xf, p) {
+        if let Some(i) = artboard_name_at(app, ui, &xf, p) {
             let press_shift = ui
                 .input(|inp| {
                     inp.events.iter().rev().find_map(|event| match event {
@@ -136,6 +140,7 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
             drag_released(app, ui, &f, d, release_pos(ui, button).unwrap_or(p));
         }
     } else if let Some(p) = hover_tool
+        && !palm
         && (pointer.is_moving() || mods_changed || !was_over || tool_switched || (context_changed && app.session.tool_wants_rehover()))
     {
         let ev = PointerEvent {
@@ -272,7 +277,12 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     let zoom_mode = if space { m.command } else { tool == "zoom" };
     let rotate_mode = if space { m.shift && !m.command } else { tool == "rotateView" };
     let pan_mode = if space { !m.command && !m.shift } else { tool == "hand" };
-    let d = if crate::touch::finger_navigates_only() {
+    let d = if crate::touch::finger_blocked(&app.session.prefs) {
+        // Block finger for tools and objects: a finger presses nothing on the canvas — it selects
+        // no tool, moves no object, anchor, handle or artboard, draws nothing and starts no pan or
+        // zoom of the view; the pen (a stylus), the mouse and the two-finger gestures still work.
+        Drag::Gesture
+    } else if crate::touch::finger_navigates_only() {
         // A finger once a pen has been seen: it navigates the view, it presses no tool.
         Drag::Gesture
     } else if zoom_mode {
@@ -282,13 +292,11 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     } else if rotate_mode {
         let c = rect.center();
         Drag::RotateView { start_angle: (p.y - c.y).atan2(p.x - c.x) as f64, start_rot: v.rotation, snaps: !space }
-    } else if crate::touch::pointer_is_finger()
-        && (crate::touch::finger_blocked(&app.session.prefs) || !draws_with_finger(app.session.tool_id()))
-    {
+    } else if crate::touch::pointer_is_finger() && !draws_with_finger(app.session.tool_id()) {
         // A finger moves no object, anchor, handle or artboard, and transforms nothing: those
         // take the pen (a stylus), or a mouse on a platform that tells neither. With a tool that
-        // would move what the canvas holds, the finger pans the view instead; with Block finger
-        // for tools and objects on, it pans the view whatever the tool.
+        // would move what the canvas holds, the finger pans the view instead (Block finger for
+        // tools and objects on: it presses nothing at all, above).
         Drag::Pan { start: p, center: v.center, middle: false }
     } else {
         // Cmd with another tool drags with the selection tool used last (the session lends it).
@@ -314,7 +322,7 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
         dd.insert_temp(drag_layer_id(), resp.layer_id);
         // Whether this press is the pen's: a palm landing rolls back a finger's press only, the
         // pen's own stroke goes on.
-        dd.insert_temp(drag_pen_id(), crate::touch::source() == crate::touch::Source::Pen);
+        dd.insert_temp(drag_pen_id(), crate::touch::is_pen());
         // A new press has not dragged yet, whatever an interrupted one left behind.
         dd.remove::<Point>(tool_drag_doc_id());
         dd.insert_temp(tool_press_doc_id(), xf.to_doc(p));

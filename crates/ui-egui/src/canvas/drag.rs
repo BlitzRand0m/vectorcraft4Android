@@ -51,10 +51,11 @@ pub(super) fn drag_pen_id() -> egui::Id {
 }
 
 /// The press the canvas holds is the pen's ([`drag_pen_id`]): a palm landing or two fingers roll
-/// back a finger's press only, never the stroke the pen draws.
+/// back a finger's press only, never the stroke the pen draws. A press the pen itself drives
+/// ([`crate::touch::is_pen`]) is the pen's whatever the drag remembered.
 pub(super) fn pen_holding(ui: &Ui) -> bool {
-    ui.data(|d| d.get_temp::<bool>(drag_pen_id()).unwrap_or(false))
-        && matches!(ui.data(|d| d.get_temp::<Drag>(drag_id())), Some(Drag::Tool | Drag::Art))
+    let pen = ui.data(|d| d.get_temp::<bool>(drag_pen_id()).unwrap_or(false));
+    (pen || crate::touch::is_pen()) && matches!(ui.data(|d| d.get_temp::<Drag>(drag_id())), Some(Drag::Tool | Drag::Art))
 }
 
 /// Whether `p` is over the canvas itself, not a panel or a floating window over it.

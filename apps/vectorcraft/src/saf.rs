@@ -19,7 +19,7 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// `Intent` kind: open one document.
@@ -225,25 +225,118 @@ pub fn start(kind: i32, mime: &str, title: &str, initial_uri: &str) -> Option<i3
     Some(id)
 }
 
-/// Ask once for the storage permissions (`SafBridgeActivity.requestFilePermissions`): All files
-/// access on Android 11+, media images on 13+, storage below that. Never panics.
+/// Ask once per launch for the storage permissions, with the platform's own screens: All files
+/// access on Android 11+ (the settings page that grants it), the runtime storage permission on
+/// Android 6–10. Uses only framework classes, so it works without the Kotlin bridge activity.
+/// Never panics.
 pub fn request_storage_permissions() {
+    ask_storage_permissions(false);
+}
+
+/// [`request_storage_permissions`] again, even when it already asked this launch (the browser's
+/// Permissions button).
+pub fn request_storage_permissions_again() {
+    ask_storage_permissions(true);
+}
+
+/// The shared body of [`request_storage_permissions`] and [`request_storage_permissions_again`].
+fn ask_storage_permissions(force: bool) {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if !force && ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
     let Some(mut guard) = attach() else { return };
     let env = &mut *guard;
     let Some(activity) = context() else { return };
     if activity.is_null() {
         return;
     }
-    let Some(class) = find_class(env, &activity, "ai.storyteller.vectorcraft.SafBridgeActivity") else {
-        log::warn!("SafBridgeActivity not found: storage permissions were not requested");
-        return;
-    };
-    if env
-        .call_static_method(class, "requestFilePermissions", "(Landroid/app/Activity;)V", &[jni::objects::JValue::Object(&activity)])
-        .is_err()
-    {
+    let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I").ok().and_then(|v| v.i().ok()).unwrap_or(0);
+    if sdk >= 30 {
+        // Android 11+: All files access. Already granted → nothing to ask.
+        let manager = env
+            .call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])
+            .ok()
+            .and_then(|v| v.z().ok())
+            .unwrap_or(false);
+        if manager {
+            return;
+        }
+        let package = env
+            .call_method(&activity, "getPackageName", "()Ljava/lang/String;", &[])
+            .ok()
+            .and_then(|v| v.l().ok())
+            .and_then(|obj| env.get_string(&jni::objects::JString::from(obj)).ok())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut started = false;
+        if let Ok(action) = env.new_string("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION") {
+            if let Ok(text) = env.new_string(format!("package:{package}")) {
+                let uri = env
+                    .call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[jni::objects::JValue::Object(&text)])
+                    .ok()
+                    .and_then(|v| v.l().ok());
+                if let Some(uri) = uri {
+                    if let Ok(intent) = env.new_object(
+                        "android/content/Intent",
+                        "(Ljava/lang/String;Landroid/net/Uri;)V",
+                        &[jni::objects::JValue::Object(&action), jni::objects::JValue::Object(&uri)],
+                    ) {
+                        started = env
+                            .call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[jni::objects::JValue::Object(&intent)])
+                            .is_ok();
+                    }
+                }
+            }
+        }
         clear_exception(env);
+        if !started {
+            // Fallback: the system list of apps allowed to access all files.
+            if let Ok(action) = env.new_string("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION") {
+                if let Ok(intent) = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[jni::objects::JValue::Object(&action)]) {
+                    let _ = env.call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[jni::objects::JValue::Object(&intent)]);
+                }
+            }
+            clear_exception(env);
+        }
+        return;
     }
+    if !(23..30).contains(&sdk) {
+        return;
+    }
+    // Android 6–10: the runtime storage permission, asked on the activity itself.
+    let wanted: &[&str] = if sdk >= 29 {
+        &["android.permission.READ_EXTERNAL_STORAGE"]
+    } else {
+        &["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]
+    };
+    let mut missing = Vec::new();
+    for name in wanted {
+        let Ok(jname) = env.new_string(name) else { continue };
+        let granted = env
+            .call_method(&activity, "checkSelfPermission", "(Ljava/lang/String;)I", &[jni::objects::JValue::Object(&jname)])
+            .ok()
+            .and_then(|v| v.i().ok())
+            .unwrap_or(-1)
+            == 0;
+        if !granted {
+            missing.push(jname);
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let Ok(array) = env.new_object_array(missing.len() as i32, "java/lang/String", jni::objects::JObject::null()) else { return };
+    for (i, name) in missing.iter().enumerate() {
+        let _ = env.set_object_array_element(&array, i as i32, name);
+    }
+    let _ = env.call_method(
+        &activity,
+        "requestPermissions",
+        "([Ljava/lang/String;I)V",
+        &[jni::objects::JValue::Object(&array), jni::objects::JValue::Int(0x5AF1)],
+    );
+    clear_exception(env);
 }
 
 /// `SafBridgeActivity.nativeOnResult`: the picker's answer, from the JVM's UI thread. The URIs and
