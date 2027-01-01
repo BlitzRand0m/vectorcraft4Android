@@ -28,6 +28,8 @@ mod control_server;
 mod cursor_theme;
 #[cfg(target_os = "android")]
 mod font_folder;
+#[cfg(target_os = "android")]
+mod saf;
 #[cfg(feature = "wgpu")]
 mod gpu;
 #[cfg(target_os = "linux")]
@@ -584,11 +586,8 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
         prefs_dir::set_settings_root(dir);
     }
 
-    // 4. File access at each start: check it against the platform and, the first time (when the
-    // stored grant isn't there yet), ask for it now, before the window opens, so the in-app file
-    // browser can read shared storage. Once granted, the stored flag stops it asking again; a
-    // grant taken away later is noticed and asked for again.
-    host_services::ensure_storage_access_on_start();
+    // 4. File access: the system file picker (Storage Access Framework) grants access to the files
+    // the user chooses, so no storage permission is needed (see `crate::saf`).
 
     let mut options = native_options(false);
     options.android_app = Some(app);

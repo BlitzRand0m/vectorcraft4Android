@@ -116,70 +116,10 @@ fn pick_now(request: PickRequest, parent: &Parent) -> Vec<String> {
     show_dialog(file_dialog(&request, parent), &request, parent)
 }
 
+/// File dialogs on Android go through the system picker (`crate::saf`), shown off the UI thread by
+/// [`start_pick`]; this in-line fallback asks for none, which reads as a cancel.
 #[cfg(target_os = "android")]
-fn pick_now(request: PickRequest, _parent: &Parent) -> Vec<String> {
-    let ctx = ndk_context::android_context();
-    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }) else {
-        return Vec::new();
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return Vec::new();
-    };
-    let _context = unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
-
-    let is_save = matches!(request, PickRequest::Save(_));
-    let action = if is_save {
-        "android.intent.action.CREATE_DOCUMENT"
-    } else {
-        "android.intent.action.OPEN_DOCUMENT"
-    };
-
-    let Ok(action_str) = env.new_string(action) else {
-        return Vec::new();
-    };
-    let Ok(intent_class) = env.find_class("android/content/Intent") else {
-        return Vec::new();
-    };
-    let Ok(intent) = env.new_object(
-        intent_class,
-        "(Ljava/lang/String;)V",
-        &[jni::objects::JValue::Object(&action_str)],
-    ) else {
-        return Vec::new();
-    };
-
-    if let Ok(openable) = env.new_string("android.intent.category.OPENABLE") {
-        let _ = env.call_method(
-            &intent,
-            "addCategory",
-            "(Ljava/lang/String;)Landroid/content/Intent;",
-            &[jni::objects::JValue::Object(&openable)],
-        );
-    }
-
-    if let Ok(mime) = env.new_string("*/*") {
-        let _ = env.call_method(
-            &intent,
-            "setType",
-            "(Ljava/lang/String;)Landroid/content/Intent;",
-            &[jni::objects::JValue::Object(&mime)],
-        );
-    }
-
-    if let PickRequest::Save(pick) = &request {
-        if !pick.name.is_empty() {
-            if let (Ok(title_key), Ok(title_val)) = (env.new_string("android.intent.extra.TITLE"), env.new_string(&pick.name)) {
-                let _ = env.call_method(
-                    &intent,
-                    "putExtra",
-                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-                    &[jni::objects::JValue::Object(&title_key), jni::objects::JValue::Object(&title_val)],
-                );
-            }
-        }
-    }
-
-    // SAF Intent invocation and result handling via ContentResolver and context.getCacheDir()
+fn pick_now(_request: PickRequest, _parent: &Parent) -> Vec<String> {
     Vec::new()
 }
 
@@ -398,315 +338,130 @@ fn start_pick(request: PickRequest, parent: &Parent, ui: &egui::Context) -> Opti
     Some(rx)
 }
 
-/// Whether the app can read and write files outside its own folders right now, asked of the
-/// platform: `Environment.isExternalStorageManager()` (All files access, Android 11 and later),
-/// or, where that method doesn't exist, whether the shared storage root can be listed (Android 10
-/// and older with the storage permission granted).
 #[cfg(target_os = "android")]
-fn storage_access_granted() -> bool {
-    if let Some(granted) = is_external_storage_manager() {
-        return granted;
-    }
-    std::fs::read_dir("/storage/emulated/0").is_ok()
-}
-
-/// `android.os.Environment.isExternalStorageManager()`: `Some` where the platform has it (Android
-/// 11+), `None` before then (the method is missing). The `NoSuchMethodError` a missing method
-/// raises is cleared, so later JNI calls on the thread aren't upset by a pending exception.
-#[cfg(target_os = "android")]
-fn is_external_storage_manager() -> Option<bool> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }.ok()?;
-    let mut env = vm.attach_current_thread().ok()?;
-    let class = env.find_class("android/os/Environment").ok()?;
-    let value = match env.call_static_method(class, "isExternalStorageManager", "()Z", &[]) {
-        Ok(value) => value,
-        Err(_) => {
-            let _ = env.exception_clear();
-            return None;
-        }
-    };
-    value.z().ok()
-}
-
-/// The marker file that remembers the user already granted file access, next to the preferences.
-#[cfg(target_os = "android")]
-fn storage_flag_path() -> Option<std::path::PathBuf> {
-    Some(super::prefs::prefs_path()?.parent()?.join(".file-access-granted"))
-}
-
-/// Whether the user already granted file access (the marker is there).
-#[cfg(target_os = "android")]
-fn storage_flag() -> bool {
-    storage_flag_path().is_some_and(|p| p.exists())
-}
-
-/// Record (`true`) or forget (`false`) the grant. Written only once the platform's real status
-/// confirmed it, so the flag never claims an access the app doesn't have.
-#[cfg(target_os = "android")]
-fn set_storage_flag(granted: bool) {
-    let Some(path) = storage_flag_path() else { return };
-    if granted {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&path, b"1");
-    } else {
-        let _ = std::fs::remove_file(&path);
-    }
-}
-
-/// Open the system's All files access screen for the app (Android 11+). Older Android versions
-/// granted storage on install, so there is nothing to open there.
-#[cfg(target_os = "android")]
-fn request_all_files_access() {
-    let ctx = ndk_context::android_context();
-    if let Ok(vm) = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }
-        && let Ok(mut env) = vm.attach_current_thread()
-    {
-        let context = unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
-        if let Ok(intent_class) = env.find_class("android/content/Intent")
-            && let Ok(action_str) = env.new_string("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION")
-            && let Ok(intent) = env.new_object(intent_class, "(Ljava/lang/String;)V", &[jni::objects::JValue::Object(&action_str)])
-        {
-            if let Ok(pkg_mgr) = env.call_method(&context, "getPackageName", "()Ljava/lang/String;", &[])
-                && let Ok(pkg_name_obj) = pkg_mgr.l()
-            {
-                let pkg_name = env.get_string(&jni::objects::JString::from(pkg_name_obj)).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let uri_str = format!("package:{}", pkg_name);
-                if let Ok(uri_string) = env.new_string(&uri_str)
-                    && let Ok(uri_class) = env.find_class("android/net/Uri")
-                    && let Ok(uri) = env.call_static_method(uri_class, "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[jni::objects::JValue::Object(&uri_string)])
-                    && let Ok(uri_obj) = uri.l()
-                {
-                    let _ = env.call_method(&intent, "setData", "(Landroid/net/Uri;)Landroid/content/Intent;", &[jni::objects::JValue::Object(&uri_obj)]);
-                }
-            }
-            let _ = env.call_method(&context, "startActivity", "(Landroid/content/Intent;)V", &[jni::objects::JValue::Object(&intent)]);
-        }
-    }
-}
-
-/// Whether file access is granted; when it isn't, ask for it (once) and return `false`. The marker
-/// records a grant only after the platform confirms it, so the request shows until the user allows
-/// it and never again after.
-#[cfg(target_os = "android")]
-fn check_and_request_storage_permission() -> bool {
-    if storage_access_granted() {
-        if !storage_flag() {
-            set_storage_flag(true);
-        }
-        return true;
-    }
-    if storage_flag() {
-        set_storage_flag(false);
-    }
-    request_all_files_access();
-    false
-}
-
-/// At each start: keep the remembered grant in step with the platform's real status, and ask for
-/// file access when it is missing. Once the user allows it the marker stops the request from
-/// showing at later starts (a grant taken away later forgets the marker and asks again).
-#[cfg(target_os = "android")]
-pub(crate) fn ensure_storage_access_on_start() {
-    if storage_access_granted() {
-        if !storage_flag() {
-            set_storage_flag(true);
-        }
-    } else {
-        if storage_flag() {
-            set_storage_flag(false);
-        }
-        request_all_files_access();
-    }
-}
-
-#[cfg(target_os = "android")]
-struct AndroidBrowserSession {
+struct AndroidSession {
     request: PickRequest,
+    /// The id `crate::saf::start` asked on: an answer for another request is ignored.
+    request_id: i32,
     sender: std::sync::mpsc::Sender<Vec<String>>,
-    current_dir: std::path::PathBuf,
-    input_name: String,
 }
 
 #[cfg(target_os = "android")]
-static ANDROID_SESSION: std::sync::Mutex<Option<AndroidBrowserSession>> = std::sync::Mutex::new(None);
+static ANDROID_SESSION: std::sync::Mutex<Option<AndroidSession>> = std::sync::Mutex::new(None);
 
-/// The lower-case extensions `request`'s dialog lets the browser show (`None`: every file),
-/// gathered from its file-type filters. A filter holding `*` allows every file.
-#[cfg(target_os = "android")]
-fn allowed_extensions(request: &PickRequest) -> Option<std::collections::HashSet<String>> {
-    let pick = match request {
-        PickRequest::Open(pick) | PickRequest::Save(pick) => pick,
-        // Place takes any placeable file and a folder has no files: show them all.
-        _ => return None,
-    };
-    if pick.filters.is_empty() {
-        return None;
-    }
-    let mut set = std::collections::HashSet::new();
-    for (_, exts) in &pick.filters {
-        for ext in exts {
-            if ext == "*" {
-                return None;
-            }
-            set.insert(ext.trim_start_matches('.').to_lowercase());
-        }
-    }
-    Some(set)
-}
-
-/// Whether `name` has one of `exts` (lower-case, without the dot), compared case-insensitively so
-/// `.SVG` and `.VectorCraft` match as `.svg` and `.vectorcraft` do.
-#[cfg(target_os = "android")]
-fn name_has_extension(name: &str, exts: &std::collections::HashSet<String>) -> bool {
-    std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| exts.contains(&e.to_lowercase()))
-}
-
+/// Each frame: take the system picker's answer (`crate::saf`) and hand what it picked to whoever
+/// asked, without ever blocking the UI (the answer arrives asynchronously through JNI).
 #[cfg(target_os = "android")]
 pub fn render_android_browser(ui: &egui::Context) {
-    let mut session_guard = match ANDROID_SESSION.lock() {
+    let Some(result) = crate::saf::take() else { return };
+    let mut guard = match ANDROID_SESSION.lock() {
         Ok(g) => g,
         Err(_) => return,
     };
-    let Some(session) = session_guard.as_mut() else {
+    let Some(session) = guard.as_ref() else { return };
+    if session.request_id != result.request_id {
         return;
-    };
+    }
+    let Some(session) = guard.take() else { return };
+    let answer = saf_answer(&session.request, &result);
+    let _ = session.sender.send(answer);
+    ui.request_repaint();
+}
 
-    let mut finished = false;
-    let mut paths_to_send = Vec::new();
-
-    let title = match &session.request {
-        PickRequest::Open(_) => vectorcraft_ui_egui::i18n::t("Open File (Android)"),
-        PickRequest::OpenMany => vectorcraft_ui_egui::i18n::t("Import Files (Android)"),
-        PickRequest::Save(_) => vectorcraft_ui_egui::i18n::t("Save File (Android)"),
-        PickRequest::Folder => vectorcraft_ui_egui::i18n::t("Select Folder (Android)"),
-    };
-    egui::Window::new(title)
-    .collapsible(false)
-    .resizable(true)
-    .show(ui, |ui| {
-        ui.horizontal(|ui| {
-            if ui.button(format!("⬆ {}", vectorcraft_ui_egui::i18n::t("Up"))).clicked() {
-                if let Some(parent) = session.current_dir.parent() {
-                    session.current_dir = parent.to_path_buf();
-                }
-            }
-            ui.label(session.current_dir.to_string_lossy());
-        });
-
-        ui.horizontal(|ui| {
-            let base = std::path::Path::new("/storage/emulated/0");
-            for name in ["Download", "Documents", "Pictures", "DCIM"] {
-                let dir = base.join(name);
-                if ui.button(name).clicked() && dir.exists() {
-                    session.current_dir = dir;
-                }
-            }
-        });
-
-        ui.separator();
-
-        let mut navigate_to = None;
-        let mut select_file = None;
-        let is_save = matches!(session.request, PickRequest::Save(_));
-        // The types the dialog asked for: a Save dialog lists every file (so an existing one can be
-        // replaced), the others show only the extensions they read, case-insensitively.
-        let allowed = allowed_extensions(&session.request);
-
-        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-            if let Ok(entries) = std::fs::read_dir(&session.current_dir) {
-                let mut items: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-                items.sort_by_key(|e| (!e.path().is_dir(), e.file_name().to_string_lossy().to_lowercase()));
-
-                for entry in items {
-                    let path = entry.path();
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if path.is_dir() {
-                        if ui.selectable_label(false, format!("📁 {}", name)).clicked() {
-                            navigate_to = Some(path);
-                        }
-                    } else {
-                        // Files of a type the dialog didn't ask for stay hidden (folders always show).
-                        if !is_save && allowed.as_ref().is_some_and(|set| !name_has_extension(&name, set)) {
-                            continue;
-                        }
-                        if ui.selectable_label(false, format!("📄 {}", name)).clicked() {
-                            if is_save {
-                                session.input_name = name.clone();
-                            } else {
-                                select_file = Some(path.to_string_lossy().into_owned());
-                            }
-                        }
-                    }
-                }
-            } else {
-                ui.label(vectorcraft_ui_egui::i18n::t("Cannot read directory (permission required)."));
-                if ui.button(vectorcraft_ui_egui::i18n::t("Grant Storage Access Permission")).clicked() {
-                    check_and_request_storage_permission();
-                }
-            }
-        });
-
-        if let Some(dir) = navigate_to {
-            session.current_dir = dir;
-        }
-
-        if let Some(file) = select_file {
-            paths_to_send.push(file);
-            finished = true;
-        }
-
-        if is_save {
-            ui.horizontal(|ui| {
-                ui.label(vectorcraft_ui_egui::i18n::t("File Name:"));
-                ui.text_edit_singleline(&mut session.input_name);
-            });
-        }
-
-        ui.horizontal(|ui| {
-            if is_save {
-                if ui.button(vectorcraft_ui_egui::i18n::t("Save")).clicked() && !session.input_name.is_empty() {
-                    let full_path = session.current_dir.join(&session.input_name);
-                    paths_to_send.push(full_path.to_string_lossy().into_owned());
-                    finished = true;
-                }
-            }
-            if ui.button(vectorcraft_ui_egui::i18n::t("Cancel")).clicked() {
-                finished = true;
-            }
-        });
-    });
-
-    if finished {
-        let session = session_guard.take().unwrap();
-        let _ = session.sender.send(paths_to_send);
-        ui.request_repaint();
-    } else {
-        ui.request_repaint();
+/// The paths the picker's answer gives for `request`: the picked documents' `content://` URIs (which
+/// the app reads and writes through the `ContentResolver`), the fonts folder's private root once its
+/// files are copied in, or none when the pick was cancelled.
+#[cfg(target_os = "android")]
+fn saf_answer(request: &PickRequest, result: &crate::saf::SafResult) -> Vec<String> {
+    if !result.ok {
+        return Vec::new();
+    }
+    match request {
+        // The fonts folder: copy its files into the app's private storage and keep that folder, so a
+        // later pick adds to them and none are lost.
+        PickRequest::Folder => result
+            .uris
+            .first()
+            .and_then(|uri| super::font_folder::copy_to_private(uri))
+            .map(|root| vec![root.to_string_lossy().into_owned()])
+            .unwrap_or_default(),
+        // A save writes straight back to the document the user picked.
+        PickRequest::Save(_) => result.uris.first().cloned().into_iter().collect(),
+        // Open reads through the ContentResolver, so the URI is the path (and Save writes back to it).
+        PickRequest::Open(_) => result.uris.clone(),
+        // Place inserts from a plain file: copy each picked document into the app's private storage.
+        PickRequest::OpenMany => result.uris.iter().filter_map(|uri| crate::saf::import_to_private(uri)).collect(),
     }
 }
 
+
 #[cfg(target_os = "android")]
 fn start_pick(request: PickRequest, _parent: &Parent, ui: &egui::Context) -> Option<std::sync::mpsc::Receiver<Vec<String>>> {
-    check_and_request_storage_permission();
+    let (kind, mime, title) = saf_intent(&request);
+    let request_id = crate::saf::start(kind, &mime, &title, "")?;
     let (tx, rx) = std::sync::mpsc::channel();
-    let default_name = match &request {
-        PickRequest::Save(pick) => pick.name.clone(),
-        _ => String::new(),
-    };
     if let Ok(mut guard) = ANDROID_SESSION.lock() {
-        *guard = Some(AndroidBrowserSession {
-            request,
-            sender: tx,
-            current_dir: std::path::PathBuf::from("/storage/emulated/0"),
-            input_name: default_name,
-        });
+        *guard = Some(AndroidSession { request, request_id, sender: tx });
     }
     ui.request_repaint();
     Some(rx)
 }
+
+/// The picker intent `request` needs: its kind (`crate::saf::KIND_*`), the MIME type to filter by,
+/// and the name a Save suggests.
+#[cfg(target_os = "android")]
+fn saf_intent(request: &PickRequest) -> (i32, String, String) {
+    match request {
+        PickRequest::Save(pick) => {
+            let mime = pick.filters.first().and_then(|(_, exts)| exts.first()).map(|ext| mime_of(ext).to_string()).unwrap_or_else(|| "application/octet-stream".to_string());
+            (crate::saf::KIND_SAVE, mime, pick.name.clone())
+        }
+        PickRequest::Open(pick) => (crate::saf::KIND_OPEN, mime_for(&pick.filters), String::new()),
+        // Place: every placeable file (images, SVG, PDF…), so no single MIME filter.
+        PickRequest::OpenMany => (crate::saf::KIND_OPEN_MANY, "*/*".to_string(), String::new()),
+        PickRequest::Folder => (crate::saf::KIND_TREE, String::new(), String::new()),
+    }
+}
+
+/// The MIME type to filter an Open picker by: `image/*` when every extension is an image, else `*/*`
+/// so every file the dialog lists stays selectable.
+#[cfg(target_os = "android")]
+fn mime_for(filters: &[(String, Vec<String>)]) -> String {
+    let mut any = false;
+    let mut all_image = true;
+    for (_, exts) in filters {
+        for ext in exts {
+            any = true;
+            if !mime_of(ext).starts_with("image/") {
+                all_image = false;
+            }
+        }
+    }
+    if any && all_image { "image/*".to_string() } else { "*/*".to_string() }
+}
+
+/// The MIME type of a file extension (without the dot), for the picker's filter;
+/// `application/octet-stream` for the types Android has none for (the native document).
+#[cfg(target_os = "android")]
+fn mime_of(ext: &str) -> &'static str {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    match ext.as_str() {
+        "svg" | "svgz" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "tif" | "tiff" => "image/tiff",
+        "bmp" => "image/bmp",
+        "psd" => "image/vnd.adobe.photoshop",
+        "pdf" | "ai" | "ait" => "application/pdf",
+        "eps" => "application/postscript",
+        "txt" => "text/plain",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
 
 /// The paths a dialog shown as a sheet picks, once it closes.
 #[cfg(target_os = "macos")]
@@ -817,8 +572,13 @@ pub(crate) fn services(parent: Parent, ui: egui::Context) -> Services {
 
         // Background Save and Export write from a worker thread.
         write_shared: Some(std::sync::Arc::new(write_file)),
-        // Native saves stream into the file as they are encoded.
+        // Native saves stream into the file as they are encoded. On Android a `content://` target is
+        // written through the ContentResolver (a private temp file, then copied over the document).
         stream_shared: Some(std::sync::Arc::new(|p: &str, fill: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>| {
+            #[cfg(target_os = "android")]
+            if p.starts_with("content://") {
+                return crate::saf::write_stream_to_content_uri(p, fill);
+            }
             fileio::write_file_with(p, fill).map_err(|e| e.to_string())
         })),
         // Every format Copy offers and Paste reads (menu-bar Paste never sees egui's Paste event).

@@ -70,6 +70,11 @@ fn pick_path(app: &mut VectorcraftApp, pick: &FilePick, keeps: impl Fn(&Format) 
 /// a format `keeps` takes. An extension that names another format (`card.svg` for a `.png` file)
 /// is replaced with `ext`, and `.ext` is added to any other path (`v1.2` becomes `v1.2.png`).
 fn with_written_extension(path: &str, ext: &str, keeps: impl Fn(&Format) -> bool) -> String {
+    // A document the system picker (SAF) returned: its `content://` URI is written as picked, never
+    // given an extension, which would corrupt it.
+    if path.starts_with("content://") {
+        return path.to_string();
+    }
     let written = fileio::format(ext);
     let keeps = |g: &Format| written.is_some_and(|w| w.id == g.id) || keeps(g);
     if !ext.is_empty() && !fileio::extension(path).eq_ignore_ascii_case(ext) && fileio::format_for_name(path).is_some_and(|g| !keeps(g)) {
@@ -99,6 +104,9 @@ fn pick_finished(app: &mut VectorcraftApp, pick: &FilePick, finish: impl Fn(&str
 /// `path` as typed in a save panel: kept when it ends in `ext` or its extension names a format
 /// `keeps` takes, else with `.ext` added.
 fn with_extension(path: &str, ext: &str, keeps: impl Fn(&Format) -> bool) -> String {
+    if path.starts_with("content://") {
+        return path.to_string();
+    }
     let has = fileio::extension(path);
     if ext.is_empty() || has.eq_ignore_ascii_case(ext) || fileio::format_for_name(path).is_some_and(keeps) {
         path.to_string()

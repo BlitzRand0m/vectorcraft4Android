@@ -11,16 +11,14 @@
     <uses-feature android:name="android.hardware.touchscreen.multitouch.distinct" android:required="true" />
     <uses-feature android:name="android.hardware.vulkan.version" android:required="false" android:version="0x400003" />
 
-    <!-- File access: scoped / app-private storage & document provider -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- File access: the Storage Access Framework hands the app only the files the user picks, so
+         no storage permission is declared. -->
 
     <application
         android:label="Illustrator"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:hasCode="false"
+        android:hasCode="true"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
         android:resizeableActivity="true"
@@ -71,5 +69,13 @@
                 <data android:scheme="file" android:pathPattern=".*\\.svgz" />
             </intent-filter>
         </activity>
+
+        <!-- Storage Access Framework picker (Open/Save/Export/Place/fonts folder): a transparent
+             Activity that runs the system document picker on the UI thread and returns its result
+             to the Rust engine through JNI (see apps/vectorcraft/src/saf.rs). -->
+        <activity
+            android:name="ai.storyteller.vectorcraft.SafBridgeActivity"
+            android:exported="false"
+            android:theme="@style/VectorCraftTheme" />
     </application>
 </manifest>

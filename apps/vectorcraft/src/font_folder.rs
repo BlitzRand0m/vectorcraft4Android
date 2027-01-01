@@ -290,3 +290,132 @@ fn read_path(path: &str) -> Vec<Vec<u8>> {
 
 
 
+
+/// Copy the font files of a `content://` tree URI into the app's private storage, under a fresh
+/// `files/fonts/<timestamp>/` folder, so they stay available offline. Fonts picked before stay:
+/// a later pick adds a new subfolder and never removes the old ones. Returns the private
+/// `files/fonts` root (what the `fontsFolder` preference keeps), or `None` when the app's files
+/// folder can't be reached or the URI isn't a `content://` tree.
+pub fn copy_to_private(uri: &str) -> Option<PathBuf> {
+    if !uri.starts_with("content://") {
+        return None;
+    }
+    let root = files_dir()?.join("fonts");
+    std::fs::create_dir_all(&root).ok()?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let mut sub = root.join(format!("{stamp}"));
+    let mut n = 0u32;
+    while sub.exists() && n < 1000 {
+        n += 1;
+        sub = root.join(format!("{stamp}-{n}"));
+    }
+    std::fs::create_dir_all(&sub).ok()?;
+    let mut env = attach()?;
+    let context = context()?;
+    let tree = parse_uri(&mut *env, uri).ok()?;
+    let root_id = tree_document_id(&mut *env, &tree).ok()?;
+    let top = child_doc(&mut *env, &tree, &root_id).ok()?;
+    let mut stack = vec![(top, 0usize)];
+    let mut seen = 0usize;
+    let mut copied = 0usize;
+    while let Some((doc, depth)) = stack.pop() {
+        if depth > MAX_DEPTH || seen >= MAX_ENTRIES || copied >= vectorcraft_ui_egui::user_fonts::MAX_FILES {
+            break;
+        }
+        let Some(children) = children(&mut *env, &context, &doc) else { continue };
+        for (id, name, mime) in children {
+            seen += 1;
+            if seen >= MAX_ENTRIES {
+                break;
+            }
+            if mime == "vnd.android.document/directory" {
+                if let Ok(child) = child_doc(&mut *env, &tree, &id) {
+                    stack.push((child, depth + 1));
+                }
+            } else if is_font_name(&name) {
+                let dest = sub.join(unique_name(&sub, &name));
+                if copy_document(&mut *env, &context, &tree, &id, &dest) {
+                    copied += 1;
+                }
+            }
+        }
+    }
+    Some(root)
+}
+
+/// The app's private files directory (`context.getFilesDir()`).
+fn files_dir() -> Option<PathBuf> {
+    let mut env = attach()?;
+    let activity = context()?;
+    let file = env.call_method(&activity, "getFilesDir", "()Ljava/io/File;", &[]).ok()?.l().ok()?;
+    if file.is_null() {
+        return None;
+    }
+    let path = env.call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+    let path = env.get_string(&jni::objects::JString::from(path)).ok()?.to_string_lossy().into_owned();
+    Some(PathBuf::from(path))
+}
+
+/// A file name for `name` (its last path component) that `dir` doesn't already hold, numbered
+/// `Name-2.ttf`, `Name-3.ttf`… when it does.
+fn unique_name(dir: &std::path::Path, name: &str) -> String {
+    let clean = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let clean = if clean.is_empty() { "font".to_string() } else { clean };
+    if !dir.join(&clean).exists() {
+        return clean;
+    }
+    let path = std::path::Path::new(&clean);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "font".into());
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut n = 1u32;
+    while n <= 100_000 {
+        let candidate = format!("{stem}-{n}{ext}");
+        if !dir.join(&candidate).exists() {
+            return candidate;
+        }
+        n += 1;
+    }
+    clean
+}
+
+/// Stream the document `id` of the tree `tree` into the file at `dest` (whole, capped at
+/// [`MAX_BYTES`]) → whether it was written.
+fn copy_document(env: &mut jni::JNIEnv<'_>, context: &jni::objects::JObject<'_>, tree: &jni::objects::JObject<'_>, id: &str, dest: &std::path::Path) -> bool {
+    let Ok(doc) = child_doc(env, tree, id) else { return false };
+    let Some(resolver) = env.call_method(context, "getContentResolver", "()Landroid/content/ContentResolver;", &[]).ok().and_then(|v| v.l().ok()) else {
+        return false;
+    };
+    let Some(stream) = env
+        .call_method(&resolver, "openInputStream", "(Landroid/net/Uri;)Ljava/io/InputStream;", &[jni::objects::JValue::Object(&doc)])
+        .ok()
+        .and_then(|v| v.l().ok())
+        .filter(|s| !s.is_null())
+    else {
+        return false;
+    };
+    let Ok(mut file) = std::fs::File::create(dest) else {
+        let _ = env.call_method(&stream, "close", "()V", &[]);
+        return false;
+    };
+    let Ok(buf) = env.new_byte_array(CHUNK as i32) else { return false };
+    let mut total = 0u64;
+    loop {
+        let read = env.call_method(&stream, "read", "([B)I", &[jni::objects::JValue::Object(&buf)]).ok().and_then(|v| v.i().ok()).unwrap_or(0);
+        let Ok(n) = usize::try_from(read) else { break };
+        if n == 0 {
+            break;
+        }
+        let Ok(chunk) = env.convert_byte_array(&buf) else { break };
+        let Some(slice) = chunk.get(..n) else { break };
+        if std::io::Write::write_all(&mut file, slice).is_err() {
+            break;
+        }
+        total += n as u64;
+        if total > MAX_BYTES {
+            break;
+        }
+    }
+    let _ = env.call_method(&stream, "close", "()V", &[]);
+    true
+}
+
