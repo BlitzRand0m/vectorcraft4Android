@@ -7,11 +7,24 @@
 //! ([`Taps::feed`] says [`Touch::Fingers`]), and the tap undoes what came before it.
 //!
 //! Where the platform tells a pen from a finger (the web shell reads Pointer Events: an iPad with
-//! an Apple Pencil), it says which drives the pointer ([`set_source`]). Once a pen has been seen in this session,
+//! an Apple Pencil; the Android shell reads `AMotionEvent`), it says which drives the pointer
+//! ([`set_source`]). Once a pen has been seen in this session,
 //! fingers only navigate: pinch, two-finger pan and the taps; a finger or a resting palm never
 //! presses a tool on the canvas.
+//!
+//! Palm rejection — a palm resting on the screen is no finger of the hand:
+//! - While the pen touches the screen ([`set_pen_contact`], written by the shell that reads the
+//!   pen), every touch contact is the writing hand's: it draws and clicks nothing, makes no tap of
+//!   the history gestures, and never ends the pen's stroke.
+//! - A contact the platform measured as palm-sized ([`report_contact_patch`]: `AXIS_TOUCH_MAJOR`
+//!   and `AXIS_TOUCH_MINOR` on Android), or one landing on another contact of its hand, is a palm
+//!   too. A palm makes no tap: two fingers tapping beside a resting palm still undo.
+//! - A palm a shell reads itself, of which the canvas's contacts know nothing, is reported with
+//!   [`report_palm`]: it lets no tool press begin and cancels no stroke the pen makes.
+//! - A palm never presses: the canvas begins no tool press while one is down.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 
 use egui::{Pos2, TouchId, TouchPhase};
 
@@ -30,6 +43,12 @@ pub enum Source {
 thread_local! {
     static SOURCE: Cell<Source> = const { Cell::new(Source::Mouse) };
     static PEN_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// The pen touches the screen (a shell that reads the pen writes it).
+    static PEN_CONTACT: Cell<bool> = const { Cell::new(false) };
+    /// The contacts the platform measured as palm-sized, by id, and their sizes in points.
+    static PATCHES: RefCell<VecDeque<(TouchId, (f32, f32))>> = const { RefCell::new(VecDeque::new()) };
+    /// Palms a shell reported down ([`report_palm`]).
+    static PALMS: Cell<u32> = const { Cell::new(0) };
 }
 
 /// The pointer's presses now come from `source`; a pen makes fingers navigate only from then on.
@@ -38,6 +57,103 @@ pub fn set_source(source: Source) {
     if source == Source::Pen {
         PEN_SEEN.with(|p| p.set(true));
     }
+}
+
+/// What drives the pointer now ([`set_source`]).
+pub fn source() -> Source {
+    SOURCE.with(Cell::get)
+}
+
+/// The pointer's presses come from a finger: they navigate and move nothing on the canvas.
+pub(crate) fn pointer_is_finger() -> bool {
+    SOURCE.with(Cell::get) == Source::Finger
+}
+
+/// A palm a shell reads itself rests on the screen (`false`: it lifted): the canvas's contacts
+/// know nothing of it, so it lets no tool press begin ([`palm_reporting`]) and spoils the taps in
+/// progress; a stroke the pen makes goes on untouched.
+pub fn report_palm(down: bool) {
+    PALMS.with(|p| p.set(if down { p.get().saturating_add(1) } else { p.get().saturating_sub(1) }));
+}
+
+/// A palm a shell reported rests on the screen ([`report_palm`]).
+pub(crate) fn palm_reporting() -> bool {
+    PALMS.with(Cell::get) > 0
+}
+
+/// The pen touches the screen (`false`: it lifted, or hovers).
+///
+/// While it does, every finger contact is a palm: the hand writes with the pen, and the contacts
+/// it makes on the screen are ignored — they draw and click nothing, they make no tap of the
+/// history gestures, and they never end the pen's stroke.
+pub fn set_pen_contact(down: bool) {
+    PEN_CONTACT.with(|c| c.set(down));
+}
+
+/// The pen touches the screen: every finger contact is a palm ([`set_pen_contact`]).
+pub fn pen_contact() -> bool {
+    PEN_CONTACT.with(Cell::get)
+}
+
+/// Report the contact patch of a touch `id` the platform measured: an ellipse `width` by `height`,
+/// in screen points (Android's `AXIS_TOUCH_MAJOR` and `AXIS_TOUCH_MINOR`, divided by the display
+/// density). A contact whose patch is palm-sized ([`patch_is_palm`]) rejects that contact for as
+/// long as it stays down: it draws, clicks and taps nothing.
+///
+/// A platform that measures no contact patch reports none, and rejects palms only while the pen
+/// touches the screen and by the fingers a hand makes around them.
+pub fn report_contact_patch(id: TouchId, width: f32, height: f32) {
+    if !width.is_finite() || !height.is_finite() {
+        return;
+    }
+    let size = (width.abs(), height.abs());
+    if !patch_is_palm(size) {
+        return;
+    }
+    PATCHES.with(|p| {
+        let mut p = p.borrow_mut();
+        match p.iter_mut().find(|(d, _)| *d == id) {
+            Some(slot) => slot.1 = size,
+            None => {
+                // Bounded: a platform that never ends a contact cannot grow this list.
+                if p.len() >= MAX_PATCHES {
+                    p.pop_front();
+                }
+                p.push_back((id, size));
+            }
+        }
+    });
+}
+
+/// How many palm-sized patches are kept: contacts down at once, with room to spare.
+const MAX_PATCHES: usize = 32;
+
+/// Whether a contact patch `width` by `height` points is palm-sized: its larger side at least
+/// [`PALM_PATCH_POINTS`], a fingertip and a half. A fingertip is about 20–40 points; a palm, or
+/// the side of a hand, is far larger.
+///
+/// The size is in screen points, so the same hand measures the same on any display density.
+pub fn patch_is_palm((width, height): (f32, f32)) -> bool {
+    width.max(height) >= PALM_PATCH_POINTS
+}
+
+/// The larger side, in screen points, from which a contact patch is a palm ([`patch_is_palm`]).
+pub const PALM_PATCH_POINTS: f32 = 60.0;
+
+/// The contact `id` was measured as palm-sized: it is a palm for as long as it stays down.
+fn patch_is_palm_contact(id: TouchId) -> bool {
+    PATCHES.with(|p| p.borrow().iter().any(|(d, _)| *d == id))
+}
+
+/// The contact `id` ended, whatever it was: its patch size is forgotten (a contact id is reused).
+pub(crate) fn contact_ended(id: TouchId) {
+    PATCHES.with(|p| p.borrow_mut().retain(|(d, _)| *d != id));
+}
+
+/// A touch `id` of this frame the canvas takes for a palm: the platform measured it palm-sized, or
+/// the pen touches the screen while the hand rests on it.
+pub(crate) fn is_palm(id: TouchId) -> bool {
+    patch_is_palm_contact(id) || pen_contact()
 }
 
 /// Set the session-only pen policy (reload starts with finger drawing enabled).
@@ -59,6 +175,15 @@ pub(crate) fn finger_navigates_only() -> bool {
 const TAP_TIME: f64 = 0.5;
 /// How far (points) a finger of a tap may move: further, it is a pinch or a pan.
 const TAP_SLOP: f32 = 16.0;
+/// How long after a tap of the history gestures another may come, in seconds: sooner is a
+/// finger's bounce, not a new gesture.
+const TAP_COOLDOWN: f64 = 0.35;
+/// How far (points) from a palm a contact landing at once with it lands: the side of a hand
+/// rests on the screen beside the palm. No two fingers of a deliberate two- or three-finger tap
+/// land this close together.
+const HAND_SLOP: f32 = 10.0;
+/// How nearly at once a contact of the same hand lands as the palm, in seconds.
+const HAND_TIME: f64 = 0.05;
 
 /// What a touch event made of the gesture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,58 +191,150 @@ pub(crate) enum Touch {
     /// A finger landed while another is down: the gesture isn't the first finger's press, nor a
     /// lifted finger's press as it lands again.
     Fingers,
+    /// A palm landed: the platform measured it palm-sized, or it landed on another contact of its
+    /// hand. No tool press may begin under it.
+    Palm,
     /// All fingers lifted from a tap of this many fingers (two or more).
     Tap(usize),
+}
+
+/// A finger (or a palm) down: which contact, where it landed and when.
+#[derive(Clone, Copy, Debug)]
+struct Finger {
+    id: TouchId,
+    at: Pos2,
+    since: f64,
 }
 
 /// The fingers down and how the gesture they make has gone so far.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Taps {
     /// Each finger down and where it landed.
-    down: Vec<(TouchId, Pos2)>,
+    down: Vec<Finger>,
+    /// The contacts of the writing hand on the screen: a palm, and the contacts landing beside it.
+    /// They are no fingers of any gesture.
+    palms: Vec<Finger>,
     /// The most fingers down at once in this gesture.
     most: usize,
     /// When its first finger landed.
     start: f64,
-    /// A finger moved too far or stayed too long: not a tap.
+    /// The widest gap between two fingers of the gesture as they landed.
+    spread: f32,
+    /// A finger moved or spread too far, or stayed too long: not a tap.
     spoilt: bool,
+    /// When the last tap of the history gestures ran, in seconds.
+    last_tap: Option<f64>,
+    /// A shell reported a palm resting on the screen ([`report_palm`]): the canvas's contacts know
+    /// nothing of it, and no tool press may begin under it either.
+    shell_palm: bool,
 }
 
 impl Taps {
-    /// Follow a finger's `phase` at `pos` (touch `id`) at time `now` (seconds).
-    pub(crate) fn feed(&mut self, id: TouchId, phase: TouchPhase, pos: Pos2, now: f64) -> Option<Touch> {
+    /// Follow a finger's `phase` at `pos` (touch `id`) at time `now` (seconds); `palm` when this
+    /// contact is the writing hand's ([`is_palm`]).
+    ///
+    /// A palm is no finger of the gesture: it is kept apart from the fingers down, so a resting
+    /// palm neither makes a tap nor spoils one of two fingers tapping beside it.
+    pub(crate) fn feed(&mut self, id: TouchId, phase: TouchPhase, pos: Pos2, now: f64, palm: bool) -> Option<Touch> {
+        // A contact already known as a palm's, or one landing all but on a contact of its hand
+        // (the side of a hand rests on the screen beside the palm), is the hand's too: no two
+        // fingers of a deliberate 2- or 3-finger tap land this close together.
+        let hand = self.palms.iter().any(|f| f.id == id)
+            || (phase == TouchPhase::Start
+                && (palm || self.palms.iter().any(|f| f.at.distance(pos) <= HAND_SLOP && now - f.since <= HAND_TIME)));
+        if hand {
+            return match phase {
+                TouchPhase::Start => {
+                    if !self.palms.iter().any(|f| f.id == id) {
+                        self.palms.push(Finger { id, at: pos, since: now });
+                    }
+                    Some(Touch::Palm)
+                }
+                TouchPhase::End | TouchPhase::Cancel => {
+                    self.palms.retain(|f| f.id != id);
+                    None
+                }
+                TouchPhase::Move => None,
+            };
+        }
         match phase {
             TouchPhase::Start => {
                 if self.down.is_empty() {
-                    *self = Self { start: now, ..Self::default() };
+                    // A new gesture: the fingers before it are done (a palm resting keeps its
+                    // place, and the taps keep their cooldown).
+                    self.forget();
+                    self.start = now;
                 }
-                if !self.down.iter().any(|(d, _)| *d == id) {
-                    self.down.push((id, pos));
+                if !self.down.iter().any(|f| f.id == id) {
+                    self.down.push(Finger { id, at: pos, since: now });
                 }
                 self.most = self.most.max(self.down.len());
+                self.spread = self.widest(id, pos);
                 (self.down.len() >= 2).then_some(Touch::Fingers)
             }
             TouchPhase::Move => {
-                if self.down.iter().any(|(d, at)| *d == id && at.distance(pos) > TAP_SLOP) {
-                    self.spoilt = true;
+                if let Some(f) = self.down.iter().find(|f| f.id == id).copied() {
+                    // A finger lifted off its spot, or two of them spreading apart or pinching
+                    // together, is a pinch or a pan and not a tap.
+                    let moved = f.at.distance(pos) > TAP_SLOP;
+                    let spread = self.down.len() >= 2 && (self.widest(id, pos) - self.spread).abs() > TAP_SLOP;
+                    self.spoilt |= moved || spread;
                 }
                 None
             }
             TouchPhase::End | TouchPhase::Cancel => {
                 let known = self.down.len();
-                self.down.retain(|(d, _)| *d != id);
+                self.down.retain(|f| f.id != id);
                 if self.down.len() == known {
                     return None;
                 }
                 self.spoilt |= phase == TouchPhase::Cancel || now - self.start > TAP_TIME;
-                (self.down.is_empty() && !self.spoilt && self.most >= 2).then_some(Touch::Tap(self.most))
+                if !self.down.is_empty() || self.spoilt || self.most < 2 {
+                    return None;
+                }
+                // A tap coming on the heels of the last one is a bounce, not another gesture.
+                if self.last_tap.is_some_and(|last| now - last < TAP_COOLDOWN) {
+                    return None;
+                }
+                self.last_tap = Some(now);
+                Some(Touch::Tap(self.most))
             }
         }
     }
 
-    /// A finger is down.
+    /// The widest gap between two of the fingers down, with `id` at `pos` and the others where
+    /// they landed.
+    fn widest(&self, id: TouchId, pos: Pos2) -> f32 {
+        let at = |f: &Finger| if f.id == id { pos } else { f.at };
+        let mut widest: f32 = 0.0;
+        for (i, a) in self.down.iter().enumerate() {
+            for b in self.down.iter().skip(i + 1) {
+                widest = widest.max(at(a).distance(at(b)));
+            }
+        }
+        widest
+    }
+
+    /// A contact of the gesture is down (a palm of the writing hand's counts).
     pub(crate) fn is_down(&self) -> bool {
-        !self.down.is_empty()
+        !self.down.is_empty() || !self.palms.is_empty()
+    }
+
+    /// The writing hand rests on the canvas: no tool press may begin under it.
+    pub(crate) fn palm_down(&self) -> bool {
+        !self.palms.is_empty() || self.shell_palm || pen_contact()
+    }
+
+    /// A palm a shell reported rests on the screen (`down`), or lifted from it.
+    pub(crate) fn set_shell_palm(&mut self, down: bool) {
+        self.shell_palm = down;
+    }
+
+    /// Forget the fingers down and how they came: the contacts after them make a gesture of their
+    /// own (the pen wrote over them, or a palm landed).
+    pub(crate) fn forget(&mut self) {
+        let (last_tap, palms, shell_palm) = (self.last_tap, self.palms.clone(), self.shell_palm);
+        *self = Self { last_tap, palms, shell_palm, ..Self::default() };
     }
 }
 
@@ -142,18 +359,18 @@ mod tests {
     fn two_and_three_finger_taps() {
         let mut t = Taps::default();
         let p = Pos2::new(100.0, 100.0);
-        assert_eq!(t.feed(id(1), TouchPhase::Start, p, 0.0), None);
-        assert_eq!(t.feed(id(2), TouchPhase::Start, p + egui::vec2(60.0, 0.0), 0.05), Some(Touch::Fingers));
+        assert_eq!(t.feed(id(1), TouchPhase::Start, p, 0.0, false), None);
+        assert_eq!(t.feed(id(2), TouchPhase::Start, p + egui::vec2(60.0, 0.0), 0.05, false), Some(Touch::Fingers));
         assert!(t.is_down());
-        assert_eq!(t.feed(id(1), TouchPhase::Move, p + egui::vec2(3.0, 2.0), 0.1), None);
-        assert_eq!(t.feed(id(1), TouchPhase::End, p, 0.15), None, "one finger still down");
-        assert_eq!(t.feed(id(2), TouchPhase::End, p, 0.2), Some(Touch::Tap(2)));
+        assert_eq!(t.feed(id(1), TouchPhase::Move, p + egui::vec2(3.0, 2.0), 0.1, false), None);
+        assert_eq!(t.feed(id(1), TouchPhase::End, p, 0.15, false), None, "one finger still down");
+        assert_eq!(t.feed(id(2), TouchPhase::End, p, 0.2, false), Some(Touch::Tap(2)));
         assert!(!t.is_down());
         // Three fingers.
         for (n, at) in [(4, 0.0), (5, 0.02), (6, 0.04)] {
-            t.feed(id(n), TouchPhase::Start, p, 1.0 + at);
+            t.feed(id(n), TouchPhase::Start, p, 1.0 + at, false);
         }
-        let ends: Vec<_> = [4, 5, 6].into_iter().map(|n| t.feed(id(n), TouchPhase::End, p, 1.2)).collect();
+        let ends: Vec<_> = [4, 5, 6].into_iter().map(|n| t.feed(id(n), TouchPhase::End, p, 1.2, false)).collect();
         assert_eq!(ends, [None, None, Some(Touch::Tap(3))]);
         assert_eq!((tap_command(2), tap_command(3), tap_command(1)), (Some("edit.undo"), Some("edit.redo"), None));
     }
@@ -164,16 +381,79 @@ mod tests {
         let gesture = |moved: f32, held: f64, last: TouchPhase, fingers: u64| {
             let mut t = Taps::default();
             for n in 0..fingers {
-                t.feed(id(n), TouchPhase::Start, p, 0.0);
+                t.feed(id(n), TouchPhase::Start, p, 0.0, false);
             }
-            t.feed(id(0), TouchPhase::Move, p + egui::vec2(moved, 0.0), held / 2.0);
-            (0..fingers).filter_map(|n| t.feed(id(n), if n + 1 == fingers { last } else { TouchPhase::End }, p, held)).last()
+            t.feed(id(0), TouchPhase::Move, p + egui::vec2(moved, 0.0), held / 2.0, false);
+            (0..fingers).filter_map(|n| t.feed(id(n), if n + 1 == fingers { last } else { TouchPhase::End }, p, held, false)).last()
         };
         assert_eq!(gesture(0.0, 0.2, TouchPhase::End, 2), Some(Touch::Tap(2)));
         assert_eq!(gesture(40.0, 0.2, TouchPhase::End, 2), None, "a pinch");
         assert_eq!(gesture(0.0, 0.9, TouchPhase::End, 2), None, "held too long");
         assert_eq!(gesture(0.0, 0.2, TouchPhase::Cancel, 2), None, "cancelled");
         assert_eq!(gesture(0.0, 0.2, TouchPhase::End, 1), None, "a pen or one finger");
+    }
+
+    /// The fingers of a tap that spread apart and pinch back together are a pinch, not a tap.
+    #[test]
+    fn fingers_spreading_apart_are_no_tap() {
+        let p = Pos2::new(100.0, 100.0);
+        let mut t = Taps::default();
+        t.feed(id(1), TouchPhase::Start, p, 0.0, false);
+        t.feed(id(2), TouchPhase::Start, p + egui::vec2(40.0, 0.0), 0.02, false);
+        // Both fingers move away from each other, each within the tap's slop of its own spot.
+        t.feed(id(1), TouchPhase::Move, p - egui::vec2(10.0, 0.0), 0.05, false);
+        t.feed(id(2), TouchPhase::Move, p + egui::vec2(50.0, 0.0), 0.05, false);
+        let ends: Vec<_> = [1, 2].into_iter().map(|n| t.feed(id(n), TouchPhase::End, p, 0.2, false)).collect();
+        assert_eq!(ends, [None, None], "the fingers spread apart");
+    }
+
+    /// A tap that comes on the heels of the last is a finger's bounce, not another gesture.
+    #[test]
+    fn a_tap_too_soon_after_another_does_nothing() {
+        let p = Pos2::new(100.0, 100.0);
+        let mut t = Taps::default();
+        let tap = |t: &mut Taps, at: f64| {
+            t.feed(id(1), TouchPhase::Start, p, at, false);
+            t.feed(id(2), TouchPhase::Start, p + egui::vec2(60.0, 0.0), at + 0.02, false);
+            t.feed(id(1), TouchPhase::End, p, at + 0.05, false);
+            t.feed(id(2), TouchPhase::End, p, at + 0.05, false)
+        };
+        assert_eq!(tap(&mut t, 0.0), Some(Touch::Tap(2)));
+        assert_eq!(tap(&mut t, 0.1), None, "too soon: a bounce");
+        assert_eq!(tap(&mut t, 1.0), Some(Touch::Tap(2)), "later: a new tap");
+    }
+
+    /// Palm rejection: a contact the platform measured palm-sized, or one landing on another of its
+    /// hand, is the writing hand's. It presses nothing and makes no tap, while two fingers tapping
+    /// beside a resting palm still undo.
+    #[test]
+    fn palms_press_nothing_and_make_no_tap() {
+        let p = Pos2::new(100.0, 100.0);
+        // A palm-sized patch: measured by the platform, in screen points.
+        assert!(patch_is_palm((140.0, 120.0)) && patch_is_palm((70.0, 30.0)), "a palm or the side of a hand");
+        assert!(!patch_is_palm((40.0, 36.0)) && !patch_is_palm((55.0, 50.0)), "a fingertip");
+        report_contact_patch(id(9), 140.0, 120.0);
+        assert!(is_palm(id(9)) && !is_palm(id(8)));
+        let mut t = Taps::default();
+        assert_eq!(t.feed(id(9), TouchPhase::Start, p, 0.0, true), Some(Touch::Palm));
+        assert!(t.palm_down());
+        // A second contact of that hand, landing at once right beside the palm, is its too.
+        assert_eq!(t.feed(id(10), TouchPhase::Start, p + egui::vec2(4.0, 2.0), 0.01, false), Some(Touch::Palm));
+        assert!(t.palm_down());
+        // Two fingers landing further away, and lifting, tap undo beside the resting palm.
+        assert_eq!(t.feed(id(11), TouchPhase::Start, p + egui::vec2(90.0, 0.0), 0.02, false), None);
+        assert_eq!(t.feed(id(12), TouchPhase::Start, p + egui::vec2(150.0, 0.0), 0.03, false), Some(Touch::Fingers));
+        t.feed(id(11), TouchPhase::End, p, 0.15, false);
+        assert_eq!(t.feed(id(12), TouchPhase::End, p, 0.16, false), Some(Touch::Tap(2)), "palms are no fingers of the tap");
+        assert_eq!(t.feed(id(9), TouchPhase::End, p, 0.2, false), None, "a palm makes no tap");
+        assert_eq!(t.feed(id(10), TouchPhase::End, p, 0.2, false), None, "nor its hand's other contacts");
+        assert!(!t.is_down() && !t.palm_down(), "the hand lifted");
+        // A palm of its own, with no tap beside it, makes no tap either.
+        contact_ended(id(9));
+        let mut t = Taps::default();
+        assert_eq!(t.feed(id(7), TouchPhase::Start, p, 0.0, true), Some(Touch::Palm));
+        assert_eq!(t.feed(id(7), TouchPhase::End, p, 0.1, false), None);
+        assert!(!t.palm_down());
     }
 
     #[test]

@@ -160,6 +160,9 @@ impl Pointers {
                             },
                         };
                         touch::set_source(Source::Pen);
+                        // Palm rejection: while the pen touches the screen, any finger contact is
+                        // the writing hand's — it draws and clicks nothing and taps no history.
+                        touch::set_pen_contact(true);
                         self.cancel_fingers(pos, e.modifiers);
                         if let Some(end) = end {
                             self.eraser = end;
@@ -195,6 +198,7 @@ impl Pointers {
                     }
                     "pointerup" | "pointercancel" if self.pen == Some(id) => {
                         let phase = if kind == "pointerup" { TouchPhase::End } else { TouchPhase::Cancel };
+                        touch::set_pen_contact(false);
                         self.pen_sample(0.0);
                         self.pen = None;
                         self.touch(PEN_DEVICE, id, phase, pos, None);
@@ -349,6 +353,7 @@ mod tests {
 
     fn reset() {
         touch::set_pen_seen(false);
+        touch::set_pen_contact(false);
         touch::set_source(Source::Mouse);
     }
 

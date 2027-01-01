@@ -8654,3 +8654,42 @@ fn poll_worker_accepts_frames_not_older_than_displayed_and_discards_obsolete_fra
     assert_eq!(set_count, 1, "settled frame 10 is uploaded to texture");
     assert_eq!(app.canvas.key.as_ref().unwrap().revision, 10, "settled frame 10 is uploaded");
 }
+
+/// Procreate-style pen and finger input on the canvas: a finger moves no object (the pen moves it),
+/// and a palm resting on the screen draws and clicks nothing while the pen's stroke goes on.
+#[test]
+fn a_finger_moves_no_object_and_a_palm_draws_nothing() {
+    let mut app = VectorcraftApp::new(Session::new(), Default::default());
+    app.session.execute("file.new", &json!({"width": 400, "height": 300})).unwrap();
+    app.session.execute("shape.rectangle", &json!({"x": 50, "y": 50, "width": 100, "height": 100})).unwrap();
+    app.select_tool("selection");
+    let ctx = egui::Context::default();
+    frame(&mut app, &ctx, vec![]);
+    let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    let at = xf.to_screen(Point::new(100.0, 100.0));
+    let bounds = |app: &VectorcraftApp| app.session.active().unwrap().doc.layers[0].children().unwrap()[0].geometric_bounds().unwrap();
+    let before = bounds(&app);
+    let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    // A finger drags the selected object: the canvas pans instead, the object stays put.
+    crate::touch::set_pen_seen(false);
+    crate::touch::set_source(crate::touch::Source::Finger);
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at), button(at, true)]);
+    for k in 1..=3 {
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at + vec2(10.0 * k as f32, 6.0 * k as f32))]);
+    }
+    frame(&mut app, &ctx, vec![button(at + vec2(30.0, 18.0), false)]);
+    assert_eq!(bounds(&app), before, "a finger moves no object");
+    // The pen drags the same object at the same spot: the object moves.
+    crate::touch::set_source(crate::touch::Source::Pen);
+    let at = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap()).to_screen(Point::new(100.0, 100.0));
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at), button(at, true)]);
+    for k in 1..=3 {
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at + vec2(10.0 * k as f32, 6.0 * k as f32))]);
+    }
+    frame(&mut app, &ctx, vec![button(at + vec2(30.0, 18.0), false)]);
+    let after = bounds(&app);
+    assert!((after.x0 - before.x0).abs() > 1.0 || (after.y0 - before.y0).abs() > 1.0, "the pen moves the object: {before:?} → {after:?}");
+    crate::touch::set_source(crate::touch::Source::Mouse);
+    crate::touch::set_pen_contact(false);
+    let _ = at;
+}

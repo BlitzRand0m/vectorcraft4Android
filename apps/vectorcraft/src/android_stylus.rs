@@ -75,6 +75,11 @@ pub struct AndroidPointerSample {
     pub action: u32,
     /// Pointer ID (for multi-touch tracking).
     pub pointer_id: i32,
+    /// Major axis of the contact patch in screen points (AXIS_TOUCH_MAJOR, divided by the display
+    /// density): palm rejection reads it. 0 when the device reports none.
+    pub touch_major: f32,
+    /// Minor axis of the contact patch in screen points (AXIS_TOUCH_MINOR). 0 when unread.
+    pub touch_minor: f32,
 }
 
 impl Default for AndroidPointerSample {
@@ -89,6 +94,8 @@ impl Default for AndroidPointerSample {
             button_state: 0,
             action: ACTION_MOVE,
             pointer_id: 0,
+            touch_major: 0.0,
+            touch_minor: 0.0,
         }
     }
 }
@@ -538,7 +545,18 @@ pub fn handle_motion_sample(sample: &AndroidPointerSample) {
         touch::set_source(source);
     }
 
+    // Palm rejection: the contact patch of a finger contact (AXIS_TOUCH_MAJOR/MINOR, already in
+    // screen points) tells a palm or the side of a hand from a fingertip. A palm-sized contact is
+    // rejected for as long as it stays down: it draws, clicks and taps nothing.
+    if sample.tool_type == TOOL_TYPE_FINGER && sample.touch_major > 0.0 {
+        let id = egui::TouchId::from(sample.pointer_id.max(0) as u64);
+        touch::report_contact_patch(id, sample.touch_major, sample.touch_minor);
+    }
+
     if let Some(pen) = pen_opt {
+        // While the pen touches the screen, every finger contact is the writing hand's: it draws
+        // and clicks nothing, taps no undo or redo, and never ends the pen's stroke.
+        touch::set_pen_contact(!matches!(sample.action, ACTION_UP | ACTION_CANCEL | ACTION_HOVER_MOVE | ACTION_HOVER_ENTER | ACTION_HOVER_EXIT));
         let feed = start();
         if sample.action == ACTION_MOVE && pen.pressure > 0.0 {
             feed.set_move(pen);

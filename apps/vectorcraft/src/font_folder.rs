@@ -53,13 +53,24 @@ fn keep_permission(uri: &str) {
     );
 }
 
+/// The app's Java VM, made once: `attach_current_thread` borrows the VM for as long as the guard
+/// it returns lives, and [`attach`] hands that guard back to its caller, so the VM must outlive any
+/// single call.
+fn vm() -> Option<&'static jni::JavaVM> {
+    static VM: std::sync::OnceLock<jni::JavaVM> = std::sync::OnceLock::new();
+    if let Some(vm) = VM.get() {
+        return Some(vm);
+    }
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }.ok()?;
+    Some(VM.get_or_init(|| vm))
+}
+
 /// A Java environment for the calling thread, or none when the VM can't be reached. The thread
 /// stays attached while the returned guard is held, and is detached again when the guard is
 /// dropped: the guard lives as long as the caller uses the environment it gives access to.
 fn attach() -> Option<jni::AttachGuard<'static>> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }.ok()?;
-    vm.attach_current_thread().ok()
+    vm()?.attach_current_thread().ok()
 }
 
 /// The activity's context, as a JNI reference valid while the caller uses it.

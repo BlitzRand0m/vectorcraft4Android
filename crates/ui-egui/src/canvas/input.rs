@@ -1,11 +1,12 @@
 use super::artboards::{artboard_name_at, begin_artboard_name_edit, name_press_id, select_named_artboard};
 use super::drag::{
-    FrameMove, HoverContext, apply_requests, dispatch, drag_art_out, drag_id, drag_layer_id, drag_pos_id, drop_press, mods, move_pose, on_canvas,
-    pen_pose, pen_pressure, tool_drag_doc_id, tool_drag_mods_changed, tool_drag_moved, tool_frame_moves, tool_holds, tool_press_doc_id,
+    FrameMove, HoverContext, apply_requests, dispatch, drag_art_out, drag_id, drag_layer_id, drag_pen_id, drag_pos_id, drop_press, mods,
+    move_pose, on_canvas, pen_pose, pen_pressure, tool_drag_doc_id, tool_drag_mods_changed, tool_drag_moved, tool_frame_moves, tool_holds,
+    tool_press_doc_id,
 };
 use super::view::{
-    HOLD_DELAY, HOLD_ZOOM, SCRUB_SLOP, SCRUB_ZOOM, WheelTurn, animated_zoom, pan_pixels, rotate_about, scroll_view, touch_gestures, trackpad_turn,
-    wheel, whole_pixels, zoom_about,
+    HOLD_DELAY, HOLD_ZOOM, SCRUB_SLOP, SCRUB_ZOOM, WheelTurn, animated_zoom, palm_down, pan_pixels, rotate_about, scroll_view, touch_gestures,
+    trackpad_turn, wheel, whole_pixels, zoom_about,
 };
 use super::{Color32, Drag, Mods, Point, PointerEvent, PointerKind, Pos2, Shape, Stroke, Ui, VectorcraftApp, View, Xf, json};
 
@@ -21,6 +22,11 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
     let view = app.view_info();
     let f = Pointing { resp, rect, pointer: &pointer, m, space, xf, v, view };
     touch_gestures(app, ui, rect, view);
+    // A palm resting on the screen (the writing hand's while the pen touches it, a palm-sized
+    // contact, a palm the shell read) lets no tool press begin, and the press a finger began
+    // before it landed is dropped. The pen's own press is never blocked by the hand it writes
+    // with, and its stroke is no drag of the canvas's.
+    let palm = palm_down(app, ui, view) && crate::touch::source() != crate::touch::Source::Pen;
     // Pressed and held still, a pen or a finger opens the context menu (egui's long touch): the
     // tool's press is dropped, as a right-click presses nothing.
     if resp.long_touched() {
@@ -82,10 +88,13 @@ pub(super) fn handle_input(app: &mut VectorcraftApp, ui: &Ui, resp: &egui::Respo
     // egui counts a press a few pixels outside the canvas as on it (its interaction radius): only a
     // press on the canvas itself reaches the tools, else it would land at the canvas's centre.
     // A finger pressing with others down, or with another landing in its frame, presses nothing
-    // (`touch_gestures` made the press a gesture, #4198).
+    // (`touch_gestures` made the press a gesture, #4198). A palm presses nothing either, and a
+    // finger does not press a tool on the canvas once a pen has been seen (it navigates the view).
     if pointer.primary_pressed()
         && resp.hovered()
         && !middle_pan
+        && !palm
+        && !crate::touch::finger_navigates_only()
         && drag != Some(Drag::Gesture)
         && let Some(p) = at
     {
@@ -263,7 +272,7 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     let rotate_mode = if space { m.shift && !m.command } else { tool == "rotateView" };
     let pan_mode = if space { !m.command && !m.shift } else { tool == "hand" };
     let d = if crate::touch::finger_navigates_only() {
-        // A finger (or a palm) once a pen has been seen: it navigates, it doesn't draw.
+        // A finger once a pen has been seen: it navigates the view, it presses no tool.
         Drag::Gesture
     } else if zoom_mode {
         if animated_zoom(&app.session.prefs) { Drag::ZoomScrub { start: p, held: 0.0, moved: false } } else { Drag::ZoomBox { start: p } }
@@ -272,6 +281,11 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
     } else if rotate_mode {
         let c = rect.center();
         Drag::RotateView { start_angle: (p.y - c.y).atan2(p.x - c.x) as f64, start_rot: v.rotation, snaps: !space }
+    } else if crate::touch::pointer_is_finger() && !draws_with_finger(app.session.tool_id()) {
+        // A finger moves no object, anchor, handle or artboard, and transforms nothing: those
+        // take the pen (a stylus), or a mouse on a platform that tells neither. With a tool that
+        // would move what the canvas holds, the finger pans the view instead.
+        Drag::Pan { start: p, center: v.center, middle: false }
     } else {
         // Cmd with another tool drags with the selection tool used last (the session lends it).
         let ev = PointerEvent {
@@ -294,6 +308,9 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
         dd.insert_temp(drag_id(), d);
         dd.insert_temp(drag_pos_id(), p);
         dd.insert_temp(drag_layer_id(), resp.layer_id);
+        // Whether this press is the pen's: a palm landing rolls back a finger's press only, the
+        // pen's own stroke goes on.
+        dd.insert_temp(drag_pen_id(), crate::touch::source() == crate::touch::Source::Pen);
         // A new press has not dragged yet, whatever an interrupted one left behind.
         dd.remove::<Point>(tool_drag_doc_id());
         dd.insert_temp(tool_press_doc_id(), xf.to_doc(p));
@@ -303,6 +320,38 @@ fn begin_drag(app: &mut VectorcraftApp, ui: &Ui, f: &Pointing, p: Pos2) {
             dd.insert_temp(zoom_space_free_id(), !space);
         }
     });
+}
+
+/// The tools whose press makes new art with a stroke, where a finger still reaches the tool: it
+/// draws nothing that moves what the canvas already holds. Every other tool takes the pen for its
+/// press: a finger's press with it pans the view ([`begin_drag`]).
+fn draws_with_finger(tool: &str) -> bool {
+    matches!(
+        tool,
+        "pencil"
+            | "paintbrush"
+            | "blobBrush"
+            | "pen"
+            | "curvature"
+            | "eraser"
+            | "pathEraser"
+            | "rectangle"
+            | "roundedRectangle"
+            | "ellipse"
+            | "polygon"
+            | "star"
+            | "lineSegment"
+            | "arc"
+            | "spiral"
+            | "lasso"
+            | "magicWand"
+            | "eyedropper"
+            | "type"
+            | "areaType"
+            | "typeOnPath"
+            | "scissors"
+            | "knife"
+    )
 }
 
 /// A gesture held at `p`: the view follows, or the tool gets drag events.

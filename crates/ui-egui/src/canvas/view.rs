@@ -1,4 +1,4 @@
-use super::drag::{drag_id, drop_press};
+use super::drag::{drag_id, drop_press, pen_holding};
 use super::{CornerRadius, Drag, Point, Pos2, Rect, SCROLL_BAR, Sense, Stroke, Tokens, Ui, VectorcraftApp, View, Xf, pos2, vec2};
 
 /// Fit the view (View → Fit Artboard / Fit All / Actual Size, Arrange Tools › Zoom to Selection).
@@ -414,10 +414,11 @@ pub(super) fn wheel(i: &egui::InputState, wheel_zooms: bool, animate: bool, line
 /// Enable Touch Gestures: this frame's finger contacts on the canvas ([`crate::touch`]). A second
 /// finger drops the press the first one began (its tool interaction rolled back; the rest of the
 /// gesture presses nothing), and a tap of two fingers undoes, one of three redoes.
+///
+/// The contacts a palm makes (measured palm-sized, the writing hand's while the pen touches the
+/// screen, or reported by a shell: [`crate::touch`]) are no fingers: they draw and click nothing,
+/// make no tap and leave a stroke the pen makes alone.
 pub(super) fn touch_gestures(app: &mut VectorcraftApp, ui: &Ui, rect: egui::Rect, view: vectorcraft_engine::ViewInfo) {
-    if !app.session.prefs.touch_gestures {
-        return;
-    }
     let (touches, now): (Vec<_>, f64) = ui.input(|i| {
         let t = i.events.iter().filter_map(|e| match e {
             egui::Event::Touch { id, phase, pos, .. } => Some((*id, *phase, *pos)),
@@ -425,28 +426,54 @@ pub(super) fn touch_gestures(app: &mut VectorcraftApp, ui: &Ui, rect: egui::Rect
         });
         (t.collect(), i.time)
     });
-    if touches.is_empty() {
-        return;
-    }
     let key = egui::Id::unique("canvas-touch");
     let mut taps: crate::touch::Taps = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    // Contacts that ended: their patch sizes are forgotten (a contact id is reused).
+    for &(id, phase, _) in &touches {
+        if matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel) {
+            crate::touch::contact_ended(id);
+        }
+    }
+    // Palms the shell read itself are no contacts of the canvas's: they let no tool press begin
+    // under them, and the pen's own stroke goes on untouched.
+    taps.set_shell_palm(crate::touch::palm_reporting());
+    // The history gestures are a preference of their own; the palms are kept out of the taps
+    // either way.
+    let history = app.session.prefs.touch_gestures;
+    // The pen drawing: no finger or palm of its hand ends that stroke (the pen's own press is
+    // none of the canvas's to drop).
+    let pen_stroke = pen_holding(ui) || crate::touch::pen_contact();
     let mut tap = None;
     for (id, phase, pos) in touches {
+        // A palm (a measured patch, or the writing hand's while the pen touches the screen) is no
+        // finger: nothing presses under it, it makes no tap, and it never ends the pen's stroke.
+        let palm = crate::touch::is_palm(id);
         // A gesture begins on the canvas.
         if phase == egui::TouchPhase::Start && !taps.is_down() && !rect.contains(pos) {
             continue;
         }
-        // A cancelled contact (a palm the shell drops when a pen lands) keeps nothing it began.
-        if phase == egui::TouchPhase::Cancel {
+        // A cancelled contact (a palm the shell drops when a pen lands) keeps nothing it began;
+        // the pen writing over it is no press of the canvas's to drop.
+        if phase == egui::TouchPhase::Cancel && !pen_stroke {
             drop_press(app, ui, view);
         }
-        match taps.feed(id, phase, pos, now) {
-            Some(crate::touch::Touch::Fingers) => {
-                drop_press(app, ui, view);
-                ui.data_mut(|d| d.insert_temp(drag_id(), Drag::Gesture));
+        match taps.feed(id, phase, pos, now, palm) {
+            Some(crate::touch::Touch::Palm) => {
+                // A palm landing cancels the press a finger began before it (the Pencil's stroke,
+                // a Selection move rolled back), not the pen's own stroke.
+                if !pen_stroke {
+                    drop_press(app, ui, view);
+                    ui.data_mut(|d| d.insert_temp(drag_id(), Drag::Gesture));
+                }
             }
-            Some(crate::touch::Touch::Tap(n)) => tap = crate::touch::tap_command(n),
-            None => {}
+            Some(crate::touch::Touch::Fingers) => {
+                if !pen_stroke {
+                    drop_press(app, ui, view);
+                    ui.data_mut(|d| d.insert_temp(drag_id(), Drag::Gesture));
+                }
+            }
+            Some(crate::touch::Touch::Tap(n)) if history => tap = crate::touch::tap_command(n),
+            Some(crate::touch::Touch::Tap(_)) | None => {}
         }
     }
     ui.data_mut(|d| d.insert_temp(key, taps));
@@ -456,4 +483,23 @@ pub(super) fn touch_gestures(app: &mut VectorcraftApp, ui: &Ui, rect: egui::Rect
     {
         crate::menus::invoke(app, cmd, serde_json::json!({}));
     }
+}
+
+/// A palm rests on the canvas ([`crate::touch::pen_contact`], a palm-sized contact, or a shell's
+/// report): no tool press may begin under it, and the press a finger began before it landed is
+/// dropped. The pen's own stroke is no drag of the canvas's and goes on untouched.
+pub(super) fn palm_down(app: &mut VectorcraftApp, ui: &Ui, view: vectorcraft_engine::ViewInfo) -> bool {
+    let key = egui::Id::unique("canvas-touch");
+    let mut taps: crate::touch::Taps = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    taps.set_shell_palm(crate::touch::palm_reporting());
+    let palm = taps.palm_down();
+    ui.data_mut(|d| d.insert_temp(key, taps));
+    if !palm {
+        return false;
+    }
+    if !pen_holding(ui) && !crate::touch::pen_contact() {
+        drop_press(app, ui, view);
+        ui.data_mut(|d| d.insert_temp(drag_id(), Drag::Gesture));
+    }
+    true
 }

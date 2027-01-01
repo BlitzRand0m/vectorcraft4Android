@@ -44,6 +44,19 @@ pub(super) fn drag_layer_id() -> egui::Id {
     egui::Id::unique("canvas-drag-layer")
 }
 
+/// Whether the press the canvas holds is the pen's, written when a press begins: a palm landing
+/// rolls back a finger's press only, never the stroke the pen draws.
+pub(super) fn drag_pen_id() -> egui::Id {
+    egui::Id::unique("canvas-drag-pen")
+}
+
+/// The press the canvas holds is the pen's ([`drag_pen_id`]): a palm landing or two fingers roll
+/// back a finger's press only, never the stroke the pen draws.
+pub(super) fn pen_holding(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp::<bool>(drag_pen_id()).unwrap_or(false))
+        && matches!(ui.data(|d| d.get_temp::<Drag>(drag_id())), Some(Drag::Tool | Drag::Art))
+}
+
 /// Whether `p` is over the canvas itself, not a panel or a floating window over it.
 pub(super) fn on_canvas(ui: &Ui, resp: &egui::Response, p: Pos2) -> bool {
     resp.rect.contains(p) && ui.clip_rect().contains(p) && ui.ctx().layer_id_at(p).is_none_or(|l| l == resp.layer_id)

@@ -564,7 +564,6 @@ fn start_pick(request: PickRequest, parent: &Parent, ui: &egui::Context) -> Opti
 
 /// The host's services; `ui` is woken when a file dialog answers.
 pub(crate) fn services(parent: Parent, ui: egui::Context) -> Services {
-    let ui_browser = ui.clone();
     use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
     let wayland = parent.as_ref().and_then(|w| w.window_handle().ok()).is_some_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)));
     // A window on X11 (XWayland included) reads a tablet pen's pressure itself (#764).

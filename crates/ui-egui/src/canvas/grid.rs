@@ -181,6 +181,10 @@ pub(super) fn ruler_rects(full: egui::Rect) -> [egui::Rect; 3] {
 /// it makes none. The corner drags the rulers' origin or resets it on a double-click.
 pub(super) fn ruler_input(app: &mut VectorcraftApp, ui: &Ui, full: egui::Rect, canvas: egui::Rect, xf: &Xf) -> Option<Point> {
     let [top, left, corner] = ruler_rects(full);
+    // A finger (touch) drags no guide out of a ruler and moves no ruler: the pen (a stylus), or a
+    // mouse where the platform tells neither, does ([`crate::touch`]). The rulers' menus stay
+    // reachable by finger as every panel's are.
+    let finger = crate::touch::pointer_is_finger();
     // Right-click on a ruler or the origin box: the document units, to swap between them as
     // Preferences ▸ Units ▸ General does ([`crate::menus::ruler_menu_body`]).
     let mut unit_clicked = None;
@@ -189,6 +193,9 @@ pub(super) fn ruler_input(app: &mut VectorcraftApp, ui: &Ui, full: egui::Rect, c
         // (right). Not focusable (`click_and_drag` is): no key acts on a ruler, so Tab skips it.
         let resp = ui.interact(r, egui::Id::unique(id), Sense::CLICK | Sense::DRAG);
         resp.context_menu(|ui| crate::menus::ruler_menu_body(app, ui, &mut unit_clicked));
+        if finger {
+            continue;
+        }
         let kind = if resp.drag_stopped() {
             PointerKind::Up
         } else if resp.dragged() {
@@ -220,7 +227,7 @@ pub(super) fn ruler_input(app: &mut VectorcraftApp, ui: &Ui, full: egui::Rect, c
     if let Some((id, p)) = unit_clicked {
         crate::menus::invoke(app, &id, p);
     }
-    if corner.double_clicked_by(egui::PointerButton::Primary) {
+    if corner.double_clicked_by(egui::PointerButton::Primary) && !finger {
         let artboard = app.view().map_or(0, |v| v.artboard);
         if let Err(e) = app.run("document.resetRulerOrigin", json!({"artboard": artboard})) {
             app.status(e.to_string());
@@ -230,7 +237,7 @@ pub(super) fn ruler_input(app: &mut VectorcraftApp, ui: &Ui, full: egui::Rect, c
     // never adds an undo step or interferes with the drawing tool's interaction.
     let drag_id = ruler_origin_drag_id();
     let uid = app.session.active().map(|d| d.uid);
-    if corner.drag_started_by(egui::PointerButton::Primary) {
+    if corner.drag_started_by(egui::PointerButton::Primary) && !finger {
         ui.data_mut(|d| d.insert_temp(drag_id, (uid, false)));
     }
     let mut preview = None;
