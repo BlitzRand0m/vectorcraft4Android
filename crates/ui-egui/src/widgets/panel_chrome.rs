@@ -31,7 +31,7 @@ pub fn tab_bar(ui: &mut Ui, tabs: &[&str], current: usize) -> Option<usize> {
             let font = if sel { theme::semibold(13.0) } else { egui::FontId::proportional(13.0) };
             let galley = ui.painter().layout_no_wrap(tl!(tab).to_string(), font, t.text);
             let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x, 30.0), Sense::click());
-            let color = if sel || resp.hovered() { t.text_strong } else { t.text_dim };
+            let color = if sel { t.accent } else if resp.hovered() { t.text_strong } else { t.text_dim };
             ui.painter().galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0 - 2.0), galley, color);
             if sel {
                 ui.painter().rect_filled(
@@ -59,11 +59,11 @@ pub fn orientation_button(ui: &mut Ui, landscape: bool, selected: bool, tip: &st
     }
     let size = if landscape { vec2(16.0, 12.0) } else { vec2(12.0, 16.0) };
     let page = Rect::from_center_size(rect.center(), size);
-    let color = if selected { t.accent } else { t.icon };
+    let color = if selected { t.accent_strong } else { t.icon };
     let fold = 4.0;
     let outline =
         vec![page.left_top(), page.right_top() - vec2(fold, 0.0), page.right_top() + vec2(0.0, fold), page.right_bottom(), page.left_bottom()];
-    let fill = if selected { t.accent } else { Color32::TRANSPARENT };
+    let fill = if selected { t.accent_strong } else { Color32::TRANSPARENT };
     ui.painter().add(egui::Shape::convex_polygon(outline.clone(), fill, Stroke::new(1.2, color)));
     let corner = [page.right_top() - vec2(fold, 0.0), page.right_top() + vec2(-fold, fold), page.right_top() + vec2(0.0, fold)];
     ui.painter().add(egui::Shape::line(corner.to_vec(), Stroke::new(1.2, if selected { t.panel } else { color })));

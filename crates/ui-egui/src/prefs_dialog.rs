@@ -192,6 +192,9 @@ pub fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
                 ui.set_width(196.0);
                 ui.set_min_height(430.0);
                 ui.vertical(|ui| {
+                    // The chosen section is filled with the palette's selected-row colour.
+                    ui.visuals_mut().selection.bg_fill = t.row_selected;
+                    ui.visuals_mut().widgets.active.bg_fill = t.row_selected;
                     ui.spacing_mut().item_spacing.y = 1.0;
                     for c in PREF_CATEGORIES {
                         let sel = *c == cat;

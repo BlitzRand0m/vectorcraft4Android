@@ -155,7 +155,7 @@ pub(super) fn status_readouts(app: &VectorcraftApp, ui: &mut Ui, t: &Tokens) {
             ("fps", fps_width, if app.perf.fps > 0.0 { format!("{:.0} fps", app.perf.fps) } else { "– fps".into() }),
         ] {
             let rect = egui::Rect::from_min_size(egui::pos2(x, area.top()), vec2(width, area.height()));
-            status_field(ui, id, rect, text, proportional.clone(), t.text_disabled);
+            status_field(ui, id, rect, text, proportional.clone(), t.text_dim);
             x += width + 6.0;
         }
         right = perf.left() - gap;

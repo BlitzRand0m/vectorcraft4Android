@@ -298,7 +298,7 @@ pub fn preset_card(ui: &mut egui::Ui, s: &DocSettings, selected: bool) -> egui::
     let p = ui.painter();
     p.rect_filled(r, egui::CornerRadius::same(6), if resp.hovered() || selected { t.card_hover } else { t.card });
     if selected {
-        p.rect_stroke(r, egui::CornerRadius::same(6), egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+        p.rect_stroke(r, egui::CornerRadius::same(6), egui::Stroke::new(2.0, t.accent_strong), egui::StrokeKind::Inside);
     }
     let k = (60.0 / s.width.max(s.height).max(1e-9)) as f32;
     let page = egui::Rect::from_center_size(
@@ -353,11 +353,12 @@ fn details(app: &mut VectorcraftApp, ui: &mut egui::Ui, d: &mut Dialog, b: &mut 
             form::caption(ui, tl!("Orientation"));
             orientation(ui, d);
         });
-        ui.add_space(6.0);
-        ui.vertical(|ui| {
-            form::caption(ui, tl!("Artboards"));
-            artboards(ui, d, 76.0);
-        });
+    });
+    // On a row of its own, so the caption keeps its full width and stays on one line.
+    ui.add_space(4.0);
+    ui.vertical(|ui| {
+        form::caption(ui, tl!("Artboards"));
+        artboards(ui, d, 76.0);
     });
     ui.add_space(8.0);
     form::caption(ui, tl!("Bleed"));
@@ -470,7 +471,7 @@ fn background(ui: &mut egui::Ui, d: &mut Dialog, width: f32) {
         let (chip, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
         ui.painter().rect_filled(chip, 2.0, egui::Color32::WHITE);
         if cur != "white" {
-            ui.painter().line_segment([chip.left_bottom(), chip.right_top()], egui::Stroke::new(1.5, t.bleed));
+            ui.painter().line_segment([chip.left_bottom(), chip.right_top()], egui::Stroke::new(1.5, t.surface));
         }
         ui.painter().rect_stroke(chip, 2.0, egui::Stroke::new(1.0, t.input_border), egui::StrokeKind::Inside);
     });

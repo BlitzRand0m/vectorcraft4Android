@@ -584,6 +584,12 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
         prefs_dir::set_settings_root(dir);
     }
 
+    // 4. File access at each start: check it against the platform and, the first time (when the
+    // stored grant isn't there yet), ask for it now, before the window opens, so the in-app file
+    // browser can read shared storage. Once granted, the stored flag stops it asking again; a
+    // grant taken away later is noticed and asked for again.
+    host_services::ensure_storage_access_on_start();
+
     let mut options = native_options(false);
     options.android_app = Some(app);
     let _ = eframe::run_native(

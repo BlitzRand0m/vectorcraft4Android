@@ -37,8 +37,31 @@ impl Brightness {
     }
 }
 
-/// User Interface › Accent Color: the one colour for what is on, chosen or focused. Blue, the
-/// default, is Illustrator's: #1473E6, #0D66D0 under the pointer. Coral is the app icon's.
+/// The interface palette: the only colours the interface is drawn with.
+pub mod palette {
+    use egui::Color32;
+
+    /// #303031: the base dark background of the app, panels, menu bar, fields and pressed toggles.
+    pub const BACKGROUND: u32 = 0x303031;
+    /// #686868: the Preferences and New Document windows, secondary surfaces, dividers, outlines.
+    pub const SURFACE: u32 = 0x686868;
+    /// #366cb3: primary buttons, selected outlines and the orientation icons.
+    pub const PRIMARY: u32 = 0x366cb3;
+    /// #518ecb: selected text, active tabs and hover/focus accents.
+    pub const ACCENT: u32 = 0x518ecb;
+    /// #51667c: the selected settings section and selected rows.
+    pub const SELECTED: u32 = 0x51667c;
+    /// #c8c7c7: light text, headings, icons, check marks and focus outlines.
+    pub const LIGHT: u32 = 0xc8c7c7;
+
+    /// The palette colour `hex` as an egui colour.
+    pub fn color(hex: u32) -> Color32 {
+        Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    }
+}
+
+/// User Interface › Accent Color: the one colour for what is on, chosen or focused. Every accent is
+/// drawn in the interface palette's blues.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Accent {
     Coral,
@@ -65,31 +88,13 @@ impl Accent {
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|a| a.id().eq_ignore_ascii_case(s))
     }
-    /// (accent, accent_strong) on dark panels and on light ones; the strong one fills buttons
-    /// with white lettering.
-    fn colors(self, dark: bool) -> (u32, u32) {
-        match (self, dark) {
-            (Accent::Coral, true) => (0xf06a52, 0xe8573f),
-            (Accent::Coral, false) => (0xd9472f, 0xd14a33),
-            (Accent::Blue, true) => (0x1473e6, 0x1473e6),
-            (Accent::Blue, false) => (0x2563eb, 0x1f5ad6),
-            (Accent::Violet, true) => (0xa98bff, 0x7c55f0),
-            (Accent::Violet, false) => (0x7146dc, 0x6a3fd4),
-            (Accent::Green, true) => (0x3fcf8e, 0x1f9d63),
-            (Accent::Green, false) => (0x16955a, 0x14874f),
-            (Accent::Amber, true) => (0xf5b544, 0xc47f0e),
-            (Accent::Amber, false) => (0xb06d06, 0xb06d06),
-            (Accent::Pink, true) => (0xf36aa3, 0xdb3f7c),
-            (Accent::Pink, false) => (0xcc3672, 0xc22e69),
-        }
+    /// (accent, accent_strong) on dark panels and on light ones; the strong one fills buttons.
+    fn colors(self, _dark: bool) -> (u32, u32) {
+        (palette::ACCENT, palette::PRIMARY)
     }
-    /// The accent's colour under the pointer: on dark panels the accents lighten, Illustrator's blue
-    /// darkens instead (#1473E6 → #0D66D0).
-    fn hover(self, dark: bool) -> u32 {
-        match (self, dark) {
-            (Accent::Blue, true) => 0x0d66d0,
-            _ => self.colors(dark).0,
-        }
+    /// The accent's colour under the pointer.
+    fn hover(self, _dark: bool) -> u32 {
+        palette::ACCENT
     }
 }
 
@@ -123,9 +128,12 @@ pub struct Tokens {
     pub app_bar: Color32,
     pub panel: Color32,
     pub panel_darker: Color32,
-    /// Fill of floating windows (menus, tool tips, dialogs): the dark start screen and modal
-    /// windows of the default theme.
+    /// Fill of floating windows (menus, tool tips):
+    /// the dark start screen and background of the palette.
     pub window: Color32,
+    /// The palette's surface (#686868): the Preferences and New Document windows and the block of
+    /// quick-start presets on the Home screen.
+    pub surface: Color32,
     /// A panel inside a dialog window (the New Document presets' detail column).
     pub window_panel: Color32,
     /// A card or row drawn on `window` (a preset card).
@@ -195,306 +203,74 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    pub fn for_brightness(b: Brightness) -> Self {
+    /// The interface's tokens: the palette's dark colours at every brightness.
+    pub fn for_brightness(_b: Brightness) -> Self {
+        use palette::{ACCENT, BACKGROUND, LIGHT, PRIMARY, SELECTED, SURFACE, color as c};
         let hex = |s: u32| Color32::from_rgb((s >> 16) as u8, (s >> 8) as u8, s as u8);
-        // The Craft look: cool slate greys, flat faces with soft corners, and one accent (the app
-        // icon's coral) for what is on, chosen or focused. The four brightness levels share the
-        // style and differ only in their greys.
-        let base = Tokens {
+        let bg = c(BACKGROUND);
+        let measure_bg = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 235);
+        Tokens {
             dark: true,
-            app_bar: hex(0x0b0d12),
-            panel: hex(0x181b22),
-            panel_darker: hex(0x13161c),
-            window: hex(0x181b22),
-            window_panel: hex(0x181b22),
-            card: hex(0x13161c),
-            card_hover: hex(0x262b35),
-            input: hex(0x0f1116),
-            input_border: hex(0x2c323e),
-            border: hex(0x06070a),
-            divider: hex(0x232832),
-            text: hex(0xdfe4ec),
-            text_dim: hex(0x969faf),
-            text_disabled: hex(0x5a6271),
-            icon: hex(0xc9d0dc),
-            hover: hex(0x262b35),
-            tool_active: hex(0x2f3541),
-            accent: hex(0xf06a52),
-            accent_strong: hex(0xe8573f),
-            accent_hover: hex(0xf06a52),
-            row_selected: hex(0x3a2a2c),
-            pasteboard: hex(0x101217),
-            ruler: hex(0x13161c),
-            ruler_tick: hex(0x6f788a),
+            app_bar: bg,
+            panel: bg,
+            panel_darker: bg,
+            window: bg,
+            window_panel: c(SURFACE),
+            surface: c(SURFACE),
+            card: bg,
+            card_hover: c(SELECTED),
+            input: bg,
+            input_border: c(SURFACE),
+            border: c(SURFACE),
+            divider: c(SURFACE),
+            text: c(LIGHT),
+            text_dim: c(LIGHT),
+            text_disabled: c(SURFACE),
+            icon: c(LIGHT),
+            hover: c(SELECTED),
+            tool_active: c(SELECTED),
+            accent: c(ACCENT),
+            accent_strong: c(PRIMARY),
+            accent_hover: c(ACCENT),
+            row_selected: c(SELECTED),
+            pasteboard: bg,
+            ruler: bg,
+            ruler_tick: c(LIGHT),
+            // Canvas markers keep their own colours: they are drawn on the art, not as interface.
             smart_guide: hex(0xff3dfc),
             guide: hex(0x4affff),
-            measure_bg: Color32::from_rgba_unmultiplied(24, 27, 34, 235),
-            button: hex(0x282d37),
+            measure_bg,
+            button: bg,
             radius: 4,
-            check_box: hex(0xe8573f),
-            check_tick: Color32::WHITE,
-            secondary_border: Color32::TRANSPARENT,
-            text_strong: hex(0xffffff),
-            tab_strip: hex(0x0f1116),
-            button_border: hex(0x4a5363),
+            check_box: bg,
+            check_tick: c(LIGHT),
+            secondary_border: c(SURFACE),
+            text_strong: c(LIGHT),
+            tab_strip: bg,
+            button_border: c(SURFACE),
             selection: hex(0x4f80ff),
             anchor_selected: hex(0x3d82ff),
-            flyout_active: hex(0xff8a74),
+            flyout_active: c(ACCENT),
             font_size: 13.0,
-            caption_close: hex(0xc42b1c),
-            caption_close_text: Color32::WHITE,
+            caption_close: c(SELECTED),
+            caption_close_text: c(LIGHT),
             highlight: hex(0xff3030),
             bleed: hex(0xf03030),
             artboard_mark: hex(0x808080),
-            error: hex(0xe34850),
-            warning: hex(0xf0a330),
+            error: c(LIGHT),
+            warning: c(LIGHT),
             axis_x: hex(0xef6058),
             axis_y: hex(0x45af63),
             axis_z: hex(0x378ef0),
-        };
-        match b {
-            Brightness::Dark => base,
-            // Neutral greys with Illustrator's blue: the default.
-            Brightness::MediumDark => Tokens {
-                dark: true,
-                app_bar: hex(0x4a4a4a),
-                panel: hex(0x535353),
-                panel_darker: hex(0x4d4d4d),
-                window: hex(0x212121),
-                window_panel: hex(0x272727),
-                card: hex(0x343434),
-                card_hover: hex(0x3c3c3c),
-                tab_strip: hex(0x4a4a4a),
-                input: hex(0x3a3a3a),
-                input_border: hex(0x5e5e5e),
-                border: hex(0x383838),
-                divider: hex(0x5e5e5e),
-                text: hex(0xebebeb),
-                text_strong: hex(0xf2f2f2),
-                text_dim: hex(0xb8b8b8),
-                text_disabled: hex(0x8a8a8a),
-                icon: hex(0xebebeb),
-                hover: hex(0x5e5e5e),
-                tool_active: hex(0x3c3c3c),
-                accent: hex(0x1473e6),
-                accent_strong: hex(0x1473e6),
-                accent_hover: hex(0x0d66d0),
-                flyout_active: hex(0x4b9cf5),
-                row_selected: hex(0x445b76),
-                pasteboard: hex(0x424242),
-                ruler: hex(0x4a4a4a),
-                ruler_tick: hex(0xb8b8b8),
-                measure_bg: Color32::from_rgba_unmultiplied(53, 53, 53, 235),
-                button: hex(0x424242),
-                button_border: hex(0x6e6e6e),
-                check_box: hex(0xd4d4d4),
-                check_tick: hex(0x2b2b2b),
-                secondary_border: hex(0xa6a6a6),
-                ..base
-            },
-            Brightness::MediumLight => Tokens {
-                dark: false,
-                app_bar: hex(0xc4cad4),
-                panel: hex(0xd3d8e0),
-                panel_darker: hex(0xc9cfd8),
-                window: hex(0xd3d8e0),
-                window_panel: hex(0xc9cfd8),
-                card: hex(0xc9cfd8),
-                card_hover: hex(0xc5ccd6),
-                tab_strip: hex(0xc4cad4),
-                input: hex(0xe9ecf1),
-                input_border: hex(0x9aa2b0),
-                border: hex(0xa9b0bc),
-                divider: hex(0xbcc3ce),
-                text: hex(0x1b1f27),
-                text_strong: hex(0x000000),
-                text_dim: hex(0x4a5160),
-                text_disabled: hex(0x7d8594),
-                icon: hex(0x272c36),
-                hover: hex(0xc5ccd6),
-                tool_active: hex(0xb6bec9),
-                accent: hex(0xd9472f),
-                accent_strong: hex(0xd14a33),
-                flyout_active: hex(0xc23e28),
-                row_selected: hex(0xe7c4bd),
-                pasteboard: hex(0xb9c0cb),
-                ruler: hex(0xccd2db),
-                ruler_tick: hex(0x4a5160),
-                measure_bg: Color32::from_rgba_unmultiplied(211, 216, 224, 235),
-                button: hex(0xc9d0da),
-                button_border: hex(0x8a93a2),
-                ..base
-            },
-            Brightness::Light => Tokens {
-                dark: false,
-                app_bar: hex(0xe6e9ee),
-                panel: hex(0xf3f5f8),
-                panel_darker: hex(0xe9ecf1),
-                window: hex(0xf3f5f8),
-                window_panel: hex(0xe9ecf1),
-                card: hex(0xe9ecf1),
-                card_hover: hex(0xe3e7ed),
-                tab_strip: hex(0xe6e9ee),
-                input: hex(0xffffff),
-                input_border: hex(0xc3c9d3),
-                border: hex(0xd0d5dd),
-                divider: hex(0xdde1e8),
-                text: hex(0x1b1f27),
-                text_strong: hex(0x000000),
-                text_dim: hex(0x58606e),
-                text_disabled: hex(0x9aa1ad),
-                icon: hex(0x2a303b),
-                hover: hex(0xe3e7ed),
-                tool_active: hex(0xd5dbe3),
-                accent: hex(0xd9472f),
-                accent_strong: hex(0xd14a33),
-                flyout_active: hex(0xc23e28),
-                row_selected: hex(0xf8d9d2),
-                pasteboard: hex(0xdfe3e9),
-                ruler: hex(0xeceff3),
-                ruler_tick: hex(0x58606e),
-                measure_bg: Color32::from_rgba_unmultiplied(243, 245, 248, 235),
-                button: hex(0xe3e7ed),
-                button_border: hex(0xa4abb8),
-                ..base
-            },
         }
     }
 
-    /// The Classic colour scheme at brightness `b`: neutral greys with a blue accent, a dark
-    /// pressed tool and blue-grey selected rows, on the Modern metrics (corners, sizes).
+    /// The Classic colour scheme draws in the same interface palette, on the Modern metrics.
     pub fn classic(b: Brightness) -> Self {
-        let hex = |s: u32| Color32::from_rgb((s >> 16) as u8, (s >> 8) as u8, s as u8);
-        let base = Tokens {
-            app_bar: hex(0x262626),
-            panel: hex(0x323232),
-            panel_darker: hex(0x282828),
-            window: hex(0x323232),
-            window_panel: hex(0x282828),
-            card: hex(0x282828),
-            card_hover: hex(0x444444),
-            input: hex(0x1f1f1f),
-            input_border: hex(0x464646),
-            border: hex(0x1b1b1b),
-            divider: hex(0x3f3f3f),
-            text: hex(0xd8d8d8),
-            text_dim: hex(0xa8a8a8),
-            text_disabled: hex(0x6e6e6e),
-            icon: hex(0xcfcfcf),
-            hover: hex(0x444444),
-            tool_active: hex(0x1d1d1d),
-            accent: hex(0x378ef0),
-            accent_strong: hex(0x1473e6),
-            accent_hover: hex(0x378ef0),
-            row_selected: hex(0x484b50),
-            pasteboard: hex(0x1e1e1e),
-            ruler: hex(0x2f2f2f),
-            ruler_tick: hex(0x8a8a8a),
-            measure_bg: Color32::from_rgba_unmultiplied(92, 92, 92, 235),
-            button: hex(0x444444),
-            check_box: hex(0x1473e6),
-            text_strong: hex(0xf5f5f5),
-            tab_strip: hex(0x282828),
-            button_border: hex(0x6a6a6a),
-            flyout_active: hex(0x54b2f7),
-            ..Tokens::for_brightness(Brightness::Dark)
-        };
-        match b {
-            Brightness::Dark => base,
-            Brightness::MediumDark => Tokens {
-                // A shade below the panels, so the cards stand out from the window behind them.
-                app_bar: hex(0x464646),
-                panel: hex(0x535353),
-                panel_darker: hex(0x424242),
-                window: hex(0x535353),
-                window_panel: hex(0x424242),
-                card: hex(0x424242),
-                card_hover: hex(0x606060),
-                tab_strip: hex(0x424242),
-                input: hex(0x454545),
-                input_border: hex(0x5f5f5f),
-                border: hex(0x383838),
-                divider: hex(0x4b4b4b),
-                text: hex(0xd1d1d1),
-                text_strong: hex(0xffffff),
-                text_dim: hex(0xb0b0b0),
-                text_disabled: hex(0x7a7a7a),
-                icon: hex(0xc2c2c2),
-                hover: hex(0x606060),
-                tool_active: hex(0x303030),
-                row_selected: hex(0x52677c),
-                pasteboard: hex(0x606060),
-                ruler: hex(0x333333),
-                button: hex(0x535353),
-                button_border: hex(0x747474),
-                ..base
-            },
-            Brightness::MediumLight => Tokens {
-                dark: false,
-                app_bar: hex(0xa9a9a9),
-                panel: hex(0xb8b8b8),
-                panel_darker: hex(0xaaaaaa),
-                window: hex(0xb8b8b8),
-                window_panel: hex(0xaaaaaa),
-                card: hex(0xaaaaaa),
-                card_hover: hex(0xc8c8c8),
-                tab_strip: hex(0xa6a6a6),
-                input: hex(0xd6d6d6),
-                input_border: hex(0x8c8c8c),
-                border: hex(0x969696),
-                divider: hex(0x9e9e9e),
-                text: hex(0x1f1f1f),
-                text_strong: hex(0x000000),
-                text_dim: hex(0x3c3c3c),
-                text_disabled: hex(0x7c7c7c),
-                icon: hex(0x2a2a2a),
-                hover: hex(0xc8c8c8),
-                tool_active: hex(0x969696),
-                row_selected: hex(0x9fb4d6),
-                pasteboard: hex(0xa0a0a0),
-                ruler: hex(0xc2c2c2),
-                ruler_tick: hex(0x4a4a4a),
-                measure_bg: Color32::from_rgba_unmultiplied(184, 184, 184, 235),
-                button: hex(0xcacaca),
-                button_border: hex(0x7a7a7a),
-                flyout_active: hex(0x1473e6),
-                ..base
-            },
-            Brightness::Light => Tokens {
-                dark: false,
-                app_bar: hex(0xe4e4e4),
-                panel: hex(0xf0f0f0),
-                panel_darker: hex(0xe2e2e2),
-                window: hex(0xf0f0f0),
-                window_panel: hex(0xe2e2e2),
-                card: hex(0xe2e2e2),
-                card_hover: hex(0xdddddd),
-                tab_strip: hex(0xdddddd),
-                input: hex(0xffffff),
-                input_border: hex(0xb4b4b4),
-                border: hex(0xcfcfcf),
-                divider: hex(0xd6d6d6),
-                text: hex(0x1f1f1f),
-                text_strong: hex(0x000000),
-                text_dim: hex(0x4b4b4b),
-                text_disabled: hex(0x9a9a9a),
-                icon: hex(0x303030),
-                hover: hex(0xdddddd),
-                tool_active: hex(0xcdcdcd),
-                row_selected: hex(0xc8daf7),
-                pasteboard: hex(0xdcdcdc),
-                ruler: hex(0xeaeaea),
-                ruler_tick: hex(0x5a5a5a),
-                measure_bg: Color32::from_rgba_unmultiplied(240, 240, 240, 235),
-                button: hex(0xe0e0e0),
-                button_border: hex(0x9a9a9a),
-                flyout_active: hex(0x1473e6),
-                ..base
-            },
-        }
+        Self::for_brightness(b)
     }
 
-    /// The tokens for `b` in `scheme`; Modern takes `accent`, Classic has its own blue.
+    /// The tokens for `b` in `scheme`, drawn in the interface palette.
     pub fn for_scheme(scheme: Scheme, b: Brightness, accent: Accent) -> Self {
         match scheme {
             Scheme::Modern => Self::for_brightness(b).with_accent(accent),
@@ -502,35 +278,20 @@ impl Tokens {
         }
     }
 
-    /// These tokens with `accent`: the accent, buttons filled with it, the active item in flyouts and
-    /// selected rows (the panel tinted towards it).
+    /// These tokens with `accent`: the accent, the buttons filled with it, the active item in
+    /// flyouts and the selected rows, all in the interface palette's blues.
     pub fn with_accent(self, accent: Accent) -> Self {
-        let hex = |s: u32| Color32::from_rgb((s >> 16) as u8, (s >> 8) as u8, s as u8);
+        use palette::{BACKGROUND, LIGHT, SELECTED, color as c};
         let (a, strong) = accent.colors(self.dark);
-        let (a, strong) = (hex(a), hex(strong));
-        let tint = |k: f32| {
-            let mix = |p: u8, q: u8| (f32::from(p) + (f32::from(q) - f32::from(p)) * k).round() as u8;
-            Color32::from_rgb(mix(self.panel.r(), a.r()), mix(self.panel.g(), a.g()), mix(self.panel.b(), a.b()))
-        };
-        // The default theme (its checkboxes are neutral: a grey box with a dark tick) keeps its own
-        // hover colour, pressed tool well and checkbox colours, so the workspace's greys stay grey;
-        // every other theme takes the accent the way it always has.
-        let neutral = self.check_tick != Color32::WHITE;
-        let keep = neutral && accent == Accent::default();
-        let (tool_active, accent_hover) = if accent == Accent::default() {
-            (if neutral { self.tool_active } else { tint(if self.dark { 0.3 } else { 0.24 }) }, hex(accent.hover(self.dark)))
-        } else {
-            (tint(if self.dark { 0.3 } else { 0.24 }), a)
-        };
         Tokens {
-            accent: a,
-            accent_strong: strong,
-            accent_hover,
-            flyout_active: if self.dark { a } else { strong },
-            row_selected: tint(if self.dark { 0.24 } else { 0.2 }),
-            tool_active,
-            check_box: if keep { self.check_box } else { strong },
-            check_tick: if keep { self.check_tick } else { Color32::WHITE },
+            accent: c(a),
+            accent_strong: c(strong),
+            accent_hover: c(accent.hover(self.dark)),
+            flyout_active: c(a),
+            row_selected: c(SELECTED),
+            tool_active: c(SELECTED),
+            check_box: c(BACKGROUND),
+            check_tick: c(LIGHT),
             ..self
         }
     }
@@ -689,14 +450,14 @@ pub fn apply_with(ctx: &egui::Context, b: Brightness, accent: Accent, scheme: Sc
     v.window_stroke = Stroke::new(1.0, t.border);
     v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(8);
-    v.selection.bg_fill = t.accent.gamma_multiply(0.55);
-    v.selection.stroke = Stroke::new(1.0, t.accent);
+    v.selection.bg_fill = palette::color(palette::ACCENT);
+    v.selection.stroke = Stroke::new(1.0, t.text_strong);
     v.hyperlink_color = t.accent;
     v.override_text_color = Some(t.text);
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if t.dark { 120 } else { 60 }) };
     v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 70 }) };
     let w = &mut v.widgets;
-    craft_ui::theme::WidgetPalette { noninteractive: t.panel, inactive: t.button, hovered: t.hover, active: t.tool_active, open: t.hover }.apply_to(
+    craft_ui::theme::WidgetPalette { noninteractive: t.panel, inactive: t.button, hovered: t.hover, active: t.panel, open: t.hover }.apply_to(
         w,
         t.cr(),
         Stroke::new(1.0, t.text),
@@ -734,7 +495,10 @@ mod tests {
             assert_eq!(Brightness::parse(b.id()), Some(b));
             assert_eq!(Brightness::parse(b.label()), Some(b));
         }
-        assert!(!Tokens::for_brightness(Brightness::Light).dark);
+        // Every brightness draws the interface's dark palette.
+        let (dark, light) = (Tokens::for_brightness(Brightness::Dark), Tokens::for_brightness(Brightness::Light));
+        assert!(light.dark);
+        assert_eq!(dark.panel, light.panel);
     }
 
     /// #1662: a slider's rail (`button_border`, see `widgets::slider`) stands out from the panel
@@ -750,54 +514,50 @@ mod tests {
         }
     }
 
-    /// The default theme is the neutral grey workspace with Illustrator's blue: greys without a
-    /// blue tint, panels and fields a shade apart, a blue accent (#1473E6, #0D66D0 under the
-    /// pointer) and checkboxes a light grey box with a dark tick.
+    /// The interface is drawn in the six colours of [`palette`]: the dark background, the dialog
+    /// surface, the primary blue, the accent blue, the selected-row blue-grey and the light grey.
     #[test]
-    fn the_default_theme_is_the_neutral_workspace_with_the_blue_accent() {
+    fn the_default_theme_is_the_interface_palette() {
+        use palette::{ACCENT, BACKGROUND, LIGHT, PRIMARY, SELECTED, SURFACE, color as c};
         let t = Tokens::for_scheme(Scheme::Modern, Brightness::default(), Accent::default());
-        let neutral = |c: Color32| c.r() == c.g() && c.g() == c.b();
-        for (name, c) in [
-            ("app_bar", t.app_bar),
-            ("panel", t.panel),
-            ("panel_darker", t.panel_darker),
-            ("window", t.window),
-            ("tab_strip", t.tab_strip),
-            ("input", t.input),
-            ("input_border", t.input_border),
-            ("border", t.border),
-            ("divider", t.divider),
-            ("text", t.text),
-            ("text_dim", t.text_dim),
-            ("icon", t.icon),
-            ("hover", t.hover),
-            ("tool_active", t.tool_active),
-            ("pasteboard", t.pasteboard),
-            ("button", t.button),
-            ("button_border", t.button_border),
+        for (name, got, want) in [
+            ("app_bar", t.app_bar, BACKGROUND),
+            ("panel", t.panel, BACKGROUND),
+            ("window", t.window, BACKGROUND),
+            ("surface", t.surface, SURFACE),
+            ("input", t.input, BACKGROUND),
+            ("input_border", t.input_border, SURFACE),
+            ("divider", t.divider, SURFACE),
+            ("text", t.text, LIGHT),
+            ("icon", t.icon, LIGHT),
+            ("hover", t.hover, SELECTED),
+            ("tool_active", t.tool_active, SELECTED),
+            ("accent", t.accent, ACCENT),
+            ("accent_strong", t.accent_strong, PRIMARY),
+            ("row_selected", t.row_selected, SELECTED),
+            ("button", t.button, BACKGROUND),
+            ("button_border", t.button_border, SURFACE),
+            ("check_box", t.check_box, BACKGROUND),
+            ("check_tick", t.check_tick, LIGHT),
+            ("text_strong", t.text_strong, LIGHT),
         ] {
-            assert!(neutral(c), "{name} {c:?} carries a tint");
+            assert_eq!(got, c(want), "{name}");
         }
-        assert_eq!(t.accent, Color32::from_rgb(0x14, 0x73, 0xe6));
-        assert_eq!(t.accent_hover, Color32::from_rgb(0x0d, 0x66, 0xd0));
-        assert_eq!(t.accent_strong, t.accent, "the button face is the accent itself");
-        assert!(t.check_box.r() >= 0xcc, "a light checkbox: {:?}", t.check_box);
-        assert!(t.check_tick.r() <= 0x40, "a dark tick: {:?}", t.check_tick);
-        // The workspace's panels and fields are a step apart, and the artboard's paper stays white.
-        assert!(t.panel.r() > t.input.r(), "fields sit inside the panels");
-        assert!(t.pasteboard.r() < t.panel.r(), "the backdrop sits behind the panels");
+        // The dialogs sit on the surface colour, apart from the dark panels behind them.
+        assert_ne!(t.surface, t.panel);
+        assert_ne!(t.accent, t.accent_strong, "the accent and the primary button blues differ");
     }
 
-    /// Classic keeps the Modern corners and the cards' frame, and has its own blue accent
-    /// whatever accent is chosen.
+    /// Classic keeps the Modern corners and draws in the same interface palette.
     #[test]
-    fn classic_scheme_keeps_the_corners_and_its_blue() {
+    fn classic_scheme_keeps_the_corners_and_the_palette() {
+        use palette::{ACCENT, PRIMARY, color as c};
         for b in Brightness::ALL {
             let (modern, classic) = (Tokens::for_brightness(b), Tokens::for_scheme(Scheme::Classic, b, Accent::Pink));
             assert_eq!(classic.radius, modern.radius);
             assert_eq!(classic.dark, modern.dark, "{b:?}");
-            assert_ne!(classic.app_bar, classic.panel, "{b:?}: the cards need a frame");
-            assert_eq!(classic.accent, Color32::from_rgb(0x37, 0x8e, 0xf0));
+            assert_eq!(classic.accent, c(ACCENT));
+            assert_eq!(classic.accent_strong, c(PRIMARY));
             assert_eq!(Scheme::parse(Scheme::Classic.id()), Some(Scheme::Classic));
         }
     }

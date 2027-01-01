@@ -6224,4 +6224,13 @@ breakText	Glyphs	Глифы
 	New Bind	Новая привязка
 	Edit Bind	Изменить привязку
 	Delete Bind	Удалить привязку
+# Android file browser (`host_services::render_android_browser`).
+	Open File (Android)	Открыть файл (Android)
+	Import Files (Android)	Импорт файлов (Android)
+	Save File (Android)	Сохранить файл (Android)
+	Select Folder (Android)	Выбрать папку (Android)
+	Up	Вверх
+	Cannot read directory (permission required).	Не удаётся прочитать папку (требуется разрешение).
+	Grant Storage Access Permission	Разрешить доступ к файлам
+
 

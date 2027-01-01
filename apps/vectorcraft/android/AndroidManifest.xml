@@ -48,7 +48,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- VectorCraft file associations (.vectorcraft, .svg, .pdf) -->
+            <!-- VectorCraft file associations: .vectorcraft / .drawcraft (native JSON), .svg /
+                 .svgz, .pdf — opened from the Files app or another app. Data entries cover both
+                 the file and content (Scoped Storage) schemes and the MIME types Android maps
+                 these extensions to; the native format has no MIME type of its own, so an unknown
+                 extension comes through as application/octet-stream and is matched by name too. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -58,8 +62,13 @@
                 <data android:mimeType="image/svg+xml" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/json" />
-                <data android:pathPattern=".*\\.vectorcraft" />
-                <data android:pathPattern=".*\\.svg" />
+                <!-- A document provider reports .vectorcraft as an unknown type. -->
+                <data android:scheme="content" android:host="*" android:mimeType="application/octet-stream" />
+                <!-- Plain paths by name, for the extensions the system has no MIME type for. -->
+                <data android:scheme="file" android:pathPattern=".*\\.vectorcraft" />
+                <data android:scheme="file" android:pathPattern=".*\\.drawcraft" />
+                <data android:scheme="file" android:pathPattern=".*\\.svg" />
+                <data android:scheme="file" android:pathPattern=".*\\.svgz" />
             </intent-filter>
         </activity>
     </application>

@@ -291,6 +291,93 @@ fn write_file(path: &str, bytes: &[u8]) -> Result<(), String> {
     fileio::write_atomic(std::path::Path::new(path), bytes).map_err(|e| e.to_string())
 }
 
+/// Read a file the way [`write_file`] writes one: a `content://` document URI through the content
+/// resolver (Scoped Storage), else the file system. This is what File › Open, Place and the links
+/// panel read through, so a document a document provider hands over can be opened too.
+fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "android")]
+    {
+        if path.starts_with("content://") {
+            return read_content_uri(path);
+        }
+    }
+    std::fs::read(path).map_err(|e| e.to_string())
+}
+
+/// The bytes an `InputStream` read asks for at a time.
+#[cfg(target_os = "android")]
+const ANDROID_READ_CHUNK: usize = 64 * 1024;
+/// The largest file read through a `content://` URI: a provider naming a giant file can't exhaust
+/// memory.
+#[cfg(target_os = "android")]
+const ANDROID_MAX_READ: usize = 1 << 30;
+
+/// Read a `content://` document URI through the content resolver, in chunks: the counterpart of
+/// [`write_file`]'s `content://` branch. A document the provider won't open is an error.
+#[cfg(target_os = "android")]
+fn read_content_uri(path: &str) -> Result<Vec<u8>, String> {
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let context = unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
+
+    let uri_string = env.new_string(path).map_err(|e| e.to_string())?;
+    let uri_class = env.find_class("android/net/Uri").map_err(|e| e.to_string())?;
+    let uri = env
+        .call_static_method(
+            uri_class,
+            "parse",
+            "(Ljava/lang/String;)Landroid/net/Uri;",
+            &[jni::objects::JValue::Object(&uri_string)],
+        )
+        .map_err(|e| e.to_string())?
+        .l()
+        .map_err(|e| e.to_string())?;
+
+    let resolver = env
+        .call_method(&context, "getContentResolver", "()Landroid/content/ContentResolver;", &[])
+        .map_err(|e| e.to_string())?
+        .l()
+        .map_err(|e| e.to_string())?;
+
+    let stream = env
+        .call_method(
+            &resolver,
+            "openInputStream",
+            "(Landroid/net/Uri;)Ljava/io/InputStream;",
+            &[jni::objects::JValue::Object(&uri)],
+        )
+        .map_err(|e| e.to_string())?
+        .l()
+        .map_err(|e| e.to_string())?;
+    if stream.is_null() {
+        return Err(format!("can't read {path}"));
+    }
+
+    let mut out = Vec::new();
+    let buf = env.new_byte_array(ANDROID_READ_CHUNK as i32).map_err(|e| e.to_string())?;
+    loop {
+        let read = env
+            .call_method(&stream, "read", "([B)I", &[jni::objects::JValue::Object(&buf)])
+            .map_err(|e| e.to_string())?
+            .i()
+            .map_err(|e| e.to_string())?;
+        if read <= 0 {
+            break;
+        }
+        let Ok(n) = usize::try_from(read) else { break };
+        let chunk = env.convert_byte_array(&buf).map_err(|e| e.to_string())?;
+        let Some(slice) = chunk.get(..n) else { break };
+        out.extend_from_slice(slice);
+        if out.len() > ANDROID_MAX_READ {
+            let _ = env.call_method(&stream, "close", "()V", &[]);
+            return Err(format!("{path} is larger than {ANDROID_MAX_READ} bytes"));
+        }
+    }
+    let _ = env.call_method(&stream, "close", "()V", &[]);
+    Ok(out)
+}
+
 /// Linux: show the dialog for `request` over `parent` on a thread of its own, answering on the
 /// receiver. Shown on the UI thread, nothing would answer the compositor meanwhile, which then
 /// offers to kill the window as not responding (#592).
@@ -311,12 +398,68 @@ fn start_pick(request: PickRequest, parent: &Parent, ui: &egui::Context) -> Opti
     Some(rx)
 }
 
+/// Whether the app can read and write files outside its own folders right now, asked of the
+/// platform: `Environment.isExternalStorageManager()` (All files access, Android 11 and later),
+/// or, where that method doesn't exist, whether the shared storage root can be listed (Android 10
+/// and older with the storage permission granted).
 #[cfg(target_os = "android")]
-fn check_and_request_storage_permission() -> bool {
-    let path = std::path::Path::new("/storage/emulated/0");
-    if std::fs::read_dir(path).is_ok() {
-        return true;
+fn storage_access_granted() -> bool {
+    if let Some(granted) = is_external_storage_manager() {
+        return granted;
     }
+    std::fs::read_dir("/storage/emulated/0").is_ok()
+}
+
+/// `android.os.Environment.isExternalStorageManager()`: `Some` where the platform has it (Android
+/// 11+), `None` before then (the method is missing). The `NoSuchMethodError` a missing method
+/// raises is cleared, so later JNI calls on the thread aren't upset by a pending exception.
+#[cfg(target_os = "android")]
+fn is_external_storage_manager() -> Option<bool> {
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let class = env.find_class("android/os/Environment").ok()?;
+    let value = match env.call_static_method(class, "isExternalStorageManager", "()Z", &[]) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = env.exception_clear();
+            return None;
+        }
+    };
+    value.z().ok()
+}
+
+/// The marker file that remembers the user already granted file access, next to the preferences.
+#[cfg(target_os = "android")]
+fn storage_flag_path() -> Option<std::path::PathBuf> {
+    Some(super::prefs::prefs_path()?.parent()?.join(".file-access-granted"))
+}
+
+/// Whether the user already granted file access (the marker is there).
+#[cfg(target_os = "android")]
+fn storage_flag() -> bool {
+    storage_flag_path().is_some_and(|p| p.exists())
+}
+
+/// Record (`true`) or forget (`false`) the grant. Written only once the platform's real status
+/// confirmed it, so the flag never claims an access the app doesn't have.
+#[cfg(target_os = "android")]
+fn set_storage_flag(granted: bool) {
+    let Some(path) = storage_flag_path() else { return };
+    if granted {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, b"1");
+    } else {
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// Open the system's All files access screen for the app (Android 11+). Older Android versions
+/// granted storage on install, so there is nothing to open there.
+#[cfg(target_os = "android")]
+fn request_all_files_access() {
     let ctx = ndk_context::android_context();
     if let Ok(vm) = unsafe { jni::JavaVM::from_raw(ctx.vm() as *mut jni::sys::JavaVM) }
         && let Ok(mut env) = vm.attach_current_thread()
@@ -342,7 +485,41 @@ fn check_and_request_storage_permission() -> bool {
             let _ = env.call_method(&context, "startActivity", "(Landroid/content/Intent;)V", &[jni::objects::JValue::Object(&intent)]);
         }
     }
+}
+
+/// Whether file access is granted; when it isn't, ask for it (once) and return `false`. The marker
+/// records a grant only after the platform confirms it, so the request shows until the user allows
+/// it and never again after.
+#[cfg(target_os = "android")]
+fn check_and_request_storage_permission() -> bool {
+    if storage_access_granted() {
+        if !storage_flag() {
+            set_storage_flag(true);
+        }
+        return true;
+    }
+    if storage_flag() {
+        set_storage_flag(false);
+    }
+    request_all_files_access();
     false
+}
+
+/// At each start: keep the remembered grant in step with the platform's real status, and ask for
+/// file access when it is missing. Once the user allows it the marker stops the request from
+/// showing at later starts (a grant taken away later forgets the marker and asks again).
+#[cfg(target_os = "android")]
+pub(crate) fn ensure_storage_access_on_start() {
+    if storage_access_granted() {
+        if !storage_flag() {
+            set_storage_flag(true);
+        }
+    } else {
+        if storage_flag() {
+            set_storage_flag(false);
+        }
+        request_all_files_access();
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -355,6 +532,37 @@ struct AndroidBrowserSession {
 
 #[cfg(target_os = "android")]
 static ANDROID_SESSION: std::sync::Mutex<Option<AndroidBrowserSession>> = std::sync::Mutex::new(None);
+
+/// The lower-case extensions `request`'s dialog lets the browser show (`None`: every file),
+/// gathered from its file-type filters. A filter holding `*` allows every file.
+#[cfg(target_os = "android")]
+fn allowed_extensions(request: &PickRequest) -> Option<std::collections::HashSet<String>> {
+    let pick = match request {
+        PickRequest::Open(pick) | PickRequest::Save(pick) => pick,
+        // Place takes any placeable file and a folder has no files: show them all.
+        _ => return None,
+    };
+    if pick.filters.is_empty() {
+        return None;
+    }
+    let mut set = std::collections::HashSet::new();
+    for (_, exts) in &pick.filters {
+        for ext in exts {
+            if ext == "*" {
+                return None;
+            }
+            set.insert(ext.trim_start_matches('.').to_lowercase());
+        }
+    }
+    Some(set)
+}
+
+/// Whether `name` has one of `exts` (lower-case, without the dot), compared case-insensitively so
+/// `.SVG` and `.VectorCraft` match as `.svg` and `.vectorcraft` do.
+#[cfg(target_os = "android")]
+fn name_has_extension(name: &str, exts: &std::collections::HashSet<String>) -> bool {
+    std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| exts.contains(&e.to_lowercase()))
+}
 
 #[cfg(target_os = "android")]
 pub fn render_android_browser(ui: &egui::Context) {
@@ -369,17 +577,18 @@ pub fn render_android_browser(ui: &egui::Context) {
     let mut finished = false;
     let mut paths_to_send = Vec::new();
 
-    egui::Window::new(match &session.request {
-        PickRequest::Open(_) => "Open File (Android)",
-        PickRequest::OpenMany => "Import Files (Android)",
-        PickRequest::Save(_) => "Save File (Android)",
-        PickRequest::Folder => "Select Folder (Android)",
-    })
+    let title = match &session.request {
+        PickRequest::Open(_) => vectorcraft_ui_egui::i18n::t("Open File (Android)"),
+        PickRequest::OpenMany => vectorcraft_ui_egui::i18n::t("Import Files (Android)"),
+        PickRequest::Save(_) => vectorcraft_ui_egui::i18n::t("Save File (Android)"),
+        PickRequest::Folder => vectorcraft_ui_egui::i18n::t("Select Folder (Android)"),
+    };
+    egui::Window::new(title)
     .collapsible(false)
     .resizable(true)
     .show(ui, |ui| {
         ui.horizontal(|ui| {
-            if ui.button("⬆ Up").clicked() {
+            if ui.button(format!("⬆ {}", vectorcraft_ui_egui::i18n::t("Up"))).clicked() {
                 if let Some(parent) = session.current_dir.parent() {
                     session.current_dir = parent.to_path_buf();
                 }
@@ -401,11 +610,15 @@ pub fn render_android_browser(ui: &egui::Context) {
 
         let mut navigate_to = None;
         let mut select_file = None;
+        let is_save = matches!(session.request, PickRequest::Save(_));
+        // The types the dialog asked for: a Save dialog lists every file (so an existing one can be
+        // replaced), the others show only the extensions they read, case-insensitively.
+        let allowed = allowed_extensions(&session.request);
 
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             if let Ok(entries) = std::fs::read_dir(&session.current_dir) {
                 let mut items: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-                items.sort_by_key(|e| (!e.path().is_dir(), e.file_name()));
+                items.sort_by_key(|e| (!e.path().is_dir(), e.file_name().to_string_lossy().to_lowercase()));
 
                 for entry in items {
                     let path = entry.path();
@@ -415,7 +628,10 @@ pub fn render_android_browser(ui: &egui::Context) {
                             navigate_to = Some(path);
                         }
                     } else {
-                        let is_save = matches!(session.request, PickRequest::Save(_));
+                        // Files of a type the dialog didn't ask for stay hidden (folders always show).
+                        if !is_save && allowed.as_ref().is_some_and(|set| !name_has_extension(&name, set)) {
+                            continue;
+                        }
                         if ui.selectable_label(false, format!("📄 {}", name)).clicked() {
                             if is_save {
                                 session.input_name = name.clone();
@@ -426,8 +642,8 @@ pub fn render_android_browser(ui: &egui::Context) {
                     }
                 }
             } else {
-                ui.label("Cannot read directory (permission required).");
-                if ui.button("Grant Storage Access Permission").clicked() {
+                ui.label(vectorcraft_ui_egui::i18n::t("Cannot read directory (permission required)."));
+                if ui.button(vectorcraft_ui_egui::i18n::t("Grant Storage Access Permission")).clicked() {
                     check_and_request_storage_permission();
                 }
             }
@@ -442,23 +658,22 @@ pub fn render_android_browser(ui: &egui::Context) {
             finished = true;
         }
 
-        let is_save = matches!(session.request, PickRequest::Save(_));
         if is_save {
             ui.horizontal(|ui| {
-                ui.label("File name:");
+                ui.label(vectorcraft_ui_egui::i18n::t("File Name:"));
                 ui.text_edit_singleline(&mut session.input_name);
             });
         }
 
         ui.horizontal(|ui| {
             if is_save {
-                if ui.button("Save").clicked() && !session.input_name.is_empty() {
+                if ui.button(vectorcraft_ui_egui::i18n::t("Save")).clicked() && !session.input_name.is_empty() {
                     let full_path = session.current_dir.join(&session.input_name);
                     paths_to_send.push(full_path.to_string_lossy().into_owned());
                     finished = true;
                 }
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(vectorcraft_ui_egui::i18n::t("Cancel")).clicked() {
                 finished = true;
             }
         });
@@ -596,7 +811,7 @@ pub(crate) fn services(parent: Parent, ui: egui::Context) -> Services {
         // Windows reads it from the pen's pointer messages (`windows_stylus`).
         #[cfg(windows)]
         stylus: Some(windows_stylus::start()),
-        read: Some(Box::new(|p: &str| std::fs::read(p).map_err(|e| e.to_string()))),
+        read: Some(Box::new(|p: &str| read_file(p))),
         write: Some(Box::new(write_file)),
         exists: Some(Box::new(|p: &str| std::path::Path::new(p).exists())),
 
