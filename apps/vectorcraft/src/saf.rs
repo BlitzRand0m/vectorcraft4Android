@@ -225,6 +225,27 @@ pub fn start(kind: i32, mime: &str, title: &str, initial_uri: &str) -> Option<i3
     Some(id)
 }
 
+/// Ask once for the storage permissions (`SafBridgeActivity.requestFilePermissions`): All files
+/// access on Android 11+, media images on 13+, storage below that. Never panics.
+pub fn request_storage_permissions() {
+    let Some(mut guard) = attach() else { return };
+    let env = &mut *guard;
+    let Some(activity) = context() else { return };
+    if activity.is_null() {
+        return;
+    }
+    let Some(class) = find_class(env, &activity, "ai.storyteller.vectorcraft.SafBridgeActivity") else {
+        log::warn!("SafBridgeActivity not found: storage permissions were not requested");
+        return;
+    };
+    if env
+        .call_static_method(class, "requestFilePermissions", "(Landroid/app/Activity;)V", &[jni::objects::JValue::Object(&activity)])
+        .is_err()
+    {
+        clear_exception(env);
+    }
+}
+
 /// `SafBridgeActivity.nativeOnResult`: the picker's answer, from the JVM's UI thread. The URIs and
 /// display names arrive newline-joined (a document URI never holds a newline).
 #[unsafe(no_mangle)]

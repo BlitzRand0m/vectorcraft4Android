@@ -1,10 +1,16 @@
 package ai.storyteller.vectorcraft
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.Settings
 
 /**
  * The Storage Access Framework bridge: runs the system document picker on the UI thread and hands
@@ -124,8 +130,17 @@ class SafBridgeActivity : Activity() {
         return fromProvider ?: uri.lastPathSegment ?: "file"
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // The answer needs no handling: the permissions are only used by direct file access, and
+        // the Storage Access Framework keeps working whatever the answer.
+    }
+
     companion object {
         private const val REQUEST = 0x5AF0
+        private const val REQUEST_PERMISSIONS = 0x5AF1
+        private const val PREFS = "vectorcraft"
+        private const val ASKED = "filePermissionsAsked"
         private const val EXTRA_REQUEST_ID = "requestId"
         private const val EXTRA_KIND = "kind"
         private const val EXTRA_MIME = "mime"
@@ -136,6 +151,57 @@ class SafBridgeActivity : Activity() {
         const val KIND_SAVE = 2
         const val KIND_TREE = 3
         private var pendingId = -1
+
+        /** Ask for every file permission once, at the first launch: All files access on Android 11+
+         *  (the settings screen that grants it), media images on 13+, storage below that. */
+        @JvmStatic
+        fun requestFilePermissions(activity: Activity) {
+            activity.runOnUiThread {
+                try {
+                    val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    if (prefs.getBoolean(ASKED, false)) return@runOnUiThread
+                    prefs.edit().putBoolean(ASKED, true).apply()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        if (!Environment.isExternalStorageManager()) {
+                            try {
+                                activity.startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        Uri.parse("package:" + activity.packageName)
+                                    )
+                                )
+                            } catch (_: Exception) {
+                                try {
+                                    activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        val needed = ArrayList<String>()
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                                needed.add(Manifest.permission.READ_MEDIA_IMAGES)
+                            }
+                        } else {
+                            if (activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                                needed.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                            }
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            }
+                        }
+                        if (needed.isNotEmpty()) {
+                            activity.requestPermissions(needed.toTypedArray(), REQUEST_PERMISSIONS)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
 
         /** Ask the picker on the UI thread; the answer arrives through [nativeOnResult]. */
         @JvmStatic

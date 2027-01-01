@@ -349,10 +349,11 @@ struct AndroidSession {
 #[cfg(target_os = "android")]
 static ANDROID_SESSION: std::sync::Mutex<Option<AndroidSession>> = std::sync::Mutex::new(None);
 
-/// Each frame: take the system picker's answer (`crate::saf`) and hand what it picked to whoever
-/// asked, without ever blocking the UI (the answer arrives asynchronously through JNI).
+/// Each frame: the built-in file browser (when the system picker can't run) and the system
+/// picker's answer (`crate::saf`), handed to whoever asked, without ever blocking the UI.
 #[cfg(target_os = "android")]
 pub fn render_android_browser(ui: &egui::Context) {
+    render_android_files(ui);
     let Some(result) = crate::saf::take() else { return };
     let mut guard = match ANDROID_SESSION.lock() {
         Ok(g) => g,
@@ -398,13 +399,240 @@ fn saf_answer(request: &PickRequest, result: &crate::saf::SafResult) -> Vec<Stri
 #[cfg(target_os = "android")]
 fn start_pick(request: PickRequest, _parent: &Parent, ui: &egui::Context) -> Option<std::sync::mpsc::Receiver<Vec<String>>> {
     let (kind, mime, title) = saf_intent(&request);
-    let request_id = crate::saf::start(kind, &mime, &title, "")?;
     let (tx, rx) = std::sync::mpsc::channel();
-    if let Ok(mut guard) = ANDROID_SESSION.lock() {
-        *guard = Some(AndroidSession { request, request_id, sender: tx });
+    match crate::saf::start(kind, &mime, &title, "") {
+        Some(request_id) => {
+            if let Ok(mut guard) = ANDROID_SESSION.lock() {
+                *guard = Some(AndroidSession { request, request_id, sender: tx });
+            }
+        }
+        // No system picker (the Kotlin bridge activity isn't in the APK): the built-in browser
+        // lists the shared storage directly, which All files access allows.
+        None => {
+            log::warn!("the system file picker is unavailable; using the built-in file browser");
+            open_browser(request, tx);
+        }
     }
     ui.request_repaint();
     Some(rx)
+}
+
+/// The built-in file browser, shown when the system picker can't be started. It reads the storage
+/// directly (the All files access permission granted at the first launch) and answers on the
+/// channel the picker would have answered on.
+#[cfg(target_os = "android")]
+struct AndroidBrowser {
+    request: PickRequest,
+    sender: std::sync::mpsc::Sender<Vec<String>>,
+    dir: std::path::PathBuf,
+    entries: Vec<(String, bool)>,
+    name: String,
+    selected: Option<String>,
+    error: Option<String>,
+}
+
+#[cfg(target_os = "android")]
+static BROWSER: std::sync::Mutex<Option<AndroidBrowser>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "android")]
+impl AndroidBrowser {
+    /// Read `dir` again: folders first, then files, names in lower case order, hidden ones left out.
+    fn refresh(&mut self) {
+        self.entries.clear();
+        self.error = None;
+        let rd = match std::fs::read_dir(&self.dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                self.error = Some(e.to_string());
+                return;
+            }
+        };
+        for entry in rd.flatten().take(2000) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            self.entries.push((name, is_dir));
+        }
+        self.entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    }
+
+    /// The window's title for the request.
+    fn title(&self) -> String {
+        use vectorcraft_ui_egui::i18n::t;
+        let title = match &self.request {
+            PickRequest::Open(_) => t("Open"),
+            PickRequest::OpenMany => t("Place"),
+            PickRequest::Save(_) => t("Save As"),
+            PickRequest::Folder => t("Select Folder"),
+        };
+        title.to_string()
+    }
+}
+
+/// The folder the built-in browser starts in: the shared storage, else the app's own folder.
+#[cfg(target_os = "android")]
+fn android_start_dir() -> std::path::PathBuf {
+    for candidate in ["/storage/emulated/0", "/sdcard", "/storage/emulated/0/Documents", "/storage/emulated/0/Download"] {
+        let path = std::path::PathBuf::from(candidate);
+        if path.is_dir() {
+            return path;
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/"))
+}
+
+/// Show the built-in browser for `request`, answering on `sender`.
+#[cfg(target_os = "android")]
+fn open_browser(request: PickRequest, sender: std::sync::mpsc::Sender<Vec<String>>) {
+    let folder = match &request {
+        PickRequest::Open(pick) | PickRequest::Save(pick) => pick.folder.clone(),
+        PickRequest::OpenMany | PickRequest::Folder => None,
+    };
+    let dir = folder.map(std::path::PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(android_start_dir);
+    let name = match &request {
+        PickRequest::Save(pick) => pick.name.clone(),
+        _ => String::new(),
+    };
+    let mut browser = AndroidBrowser { request, sender, dir, entries: Vec::new(), name, selected: None, error: None };
+    browser.refresh();
+    if let Ok(mut guard) = BROWSER.lock() {
+        *guard = Some(browser);
+    }
+}
+
+/// The extensions the request filters by (lower case, without the dot): empty = every file.
+#[cfg(target_os = "android")]
+fn browser_extensions(request: &PickRequest) -> Vec<String> {
+    let mut exts: Vec<String> = Vec::new();
+    let mut add = |list: &[String]| {
+        for ext in list {
+            let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+            if !ext.is_empty() && !exts.contains(&ext) {
+                exts.push(ext);
+            }
+        }
+    };
+    match request {
+        PickRequest::Open(pick) | PickRequest::Save(pick) => {
+            for (_, list) in &pick.filters {
+                add(list);
+            }
+        }
+        PickRequest::OpenMany => {
+            for (_, list) in fileio::place_filters() {
+                let list: Vec<String> = list.iter().map(|ext| (*ext).to_string()).collect();
+                add(&list);
+            }
+        }
+        PickRequest::Folder => {}
+    }
+    exts
+}
+
+/// Whether `name` passes the browser's extension filter.
+#[cfg(target_os = "android")]
+fn browser_name_allowed(name: &str, exts: &[String]) -> bool {
+    if exts.is_empty() {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    exts.iter().any(|ext| lower.ends_with(&format!(".{ext}")))
+}
+
+/// The built-in browser's window: folder list, file name for a save, Cancel and confirm.
+#[cfg(target_os = "android")]
+fn render_android_files(ui: &egui::Context) {
+    use vectorcraft_ui_egui::i18n::t;
+    let Some(mut browser) = BROWSER.lock().ok().and_then(|mut guard| guard.take()) else { return };
+    let exts = browser_extensions(&browser.request);
+    let mut answer: Option<Vec<String>> = None;
+    let mut keep = true;
+    egui::Window::new(browser.title())
+        .collapsible(false)
+        .resizable(true)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ui, |ui| {
+            ui.set_min_width(340.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(t("Up")).clicked() {
+                    if let Some(parent) = browser.dir.parent() {
+                        browser.dir = parent.to_path_buf();
+                        browser.selected = None;
+                        browser.refresh();
+                    }
+                }
+                ui.label(browser.dir.display().to_string());
+            });
+            if let Some(err) = &browser.error {
+                ui.colored_label(ui.visuals().error_fg_color, err);
+            }
+            let entries = browser.entries.clone();
+            let mut go_into: Option<String> = None;
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for (name, is_dir) in &entries {
+                    if !*is_dir && !browser_name_allowed(name, &exts) {
+                        continue;
+                    }
+                    let selected = !*is_dir && browser.selected.as_deref() == Some(name.as_str());
+                    let label = if *is_dir { format!("{name}/") } else { name.clone() };
+                    if ui.selectable_label(selected, label).clicked() {
+                        if *is_dir {
+                            go_into = Some(name.clone());
+                        } else {
+                            browser.selected = Some(name.clone());
+                        }
+                    }
+                }
+            });
+            if let Some(name) = go_into {
+                browser.dir.push(name);
+                browser.selected = None;
+                browser.refresh();
+            }
+            if matches!(browser.request, PickRequest::Save(_)) {
+                ui.horizontal(|ui| {
+                    ui.label(t("File name"));
+                    ui.text_edit_singleline(&mut browser.name);
+                });
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(t("Cancel")).clicked() {
+                    keep = false;
+                    answer = Some(Vec::new());
+                }
+                let trimmed = browser.name.trim().to_string();
+                let (confirm, label) = match &browser.request {
+                    PickRequest::Folder => (Some(browser.dir.clone()), t("Select Folder")),
+                    PickRequest::Save(_) => {
+                        if trimmed.is_empty() {
+                            (None, t("Save"))
+                        } else {
+                            (Some(browser.dir.join(trimmed)), t("Save"))
+                        }
+                    }
+                    PickRequest::Open(_) | PickRequest::OpenMany => {
+                        (browser.selected.as_ref().map(|name| browser.dir.join(name)), t("Open"))
+                    }
+                };
+                if let Some(path) = confirm {
+                    if ui.button(label).clicked() {
+                        keep = false;
+                        answer = Some(vec![path.to_string_lossy().into_owned()]);
+                    }
+                }
+            });
+        });
+    if let Some(answer) = answer {
+        let _ = browser.sender.send(answer);
+        ui.request_repaint();
+    } else if keep {
+        if let Ok(mut guard) = BROWSER.lock() {
+            *guard = Some(browser);
+        }
+    }
 }
 
 /// The picker intent `request` needs: its kind (`crate::saf::KIND_*`), the MIME type to filter by,

@@ -557,6 +557,8 @@ mod tests;
 pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
     // 0. The Java VM and Activity for the file picker's JNI calls (`crate::saf`).
     saf::init(&app);
+    // First launch: ask for every file permission (All files access, media, storage).
+    saf::request_storage_permissions();
     // 1. Force Fullscreen window flags on NativeActivity so notification bar does not overlap
     app.set_window_flags(
         winit::platform::android::activity::WindowManagerFlags::FULLSCREEN
@@ -588,8 +590,9 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
         prefs_dir::set_settings_root(dir);
     }
 
-    // 4. File access: the system file picker (Storage Access Framework) grants access to the files
-    // the user chooses, so no storage permission is needed (see `crate::saf`).
+    // 4. File access: the system file picker (Storage Access Framework, `crate::saf`) is used when
+    // the bridge activity is in the APK; otherwise the built-in browser (`host_services`) lists the
+    // shared storage, which the permissions requested at the first launch allow.
 
     let mut options = native_options(false);
     options.android_app = Some(app);
